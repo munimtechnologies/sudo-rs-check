@@ -1,0 +1,11 @@
+# upgrade-trap.sudoers: valid for classic sudo (visudo.ws -c passes).
+Host_Alias  PROD = db1, db2, 10.20.0.0/16
+User_Alias  CONTRACTORS = +contractors, eve
+Cmnd_Alias  FIREWALL_OFF = /usr/bin/systemctl stop nftables*, /usr/sbin/nft flush ruleset
+
+Defaults:CONTRACTORS  timestamp_timeout=0, logfile=/var/log/sudo-contractors.log
+
+%devops  ALL, !PROD = (root) ALL
+%support ALL = (root) /usr/bin/systemctl *, !FIREWALL_OFF
+ALL, !CONTRACTORS  web1 = (root) /usr/bin/journalctl
+%support ALL = !/usr/bin/systemctl stop app-[a-z]*

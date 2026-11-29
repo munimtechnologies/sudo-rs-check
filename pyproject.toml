@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sudo-rs-check"
+version = "0.1.0"
+description = "Find sudoers lines that sudo-rs skips and the rules that grant more because of it"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.8"
+authors = [{ name = "MV2, Munim, Inc.", email = "mv2@munimtech.com" }]
+keywords = ["sudo", "sudo-rs", "sudoers", "ubuntu", "security", "migration"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Systems Administration",
+    "Topic :: Security",
+]
+
+[project.urls]
+Homepage = "https://github.com/munimtechnologies/sudo-rs-check"
+Issues = "https://github.com/munimtechnologies/sudo-rs-check/issues"
+
+[project.scripts]
+sudo-rs-check = "sudo_rs_check:main"
+
+[tool.setuptools]
+py-modules = ["sudo_rs_check"]
