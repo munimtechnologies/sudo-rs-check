@@ -1,16 +1,24 @@
 # sudo-rs-check
 
-Find the sudoers lines that Ubuntu's new default sudo silently skips, and the rules that quietly
-grant more because of it.
+Find the sudoers lines that Ubuntu's new default sudo silently skips or reads only in part, and
+the rules that quietly grant more because of it.
 
-Ubuntu 26.04 LTS replaced the original sudo with [sudo-rs](https://github.com/trifectatechfoundation/sudo-rs).
-When sudo-rs meets a statement it cannot parse (an IP network in a `Host_Alias`, a `+netgroup`,
-a wildcard inside command arguments, an unknown `Defaults` option, a list longer than 127 items),
-it prints an error, **drops the whole statement** and carries on with the rest of the file.
+Ubuntu 26.04 LTS replaced the original sudo with [sudo-rs](https://github.com/trifectatechfoundation/sudo-rs)
+(0.2.13 in 26.04, 0.2.14 in 26.10). A sudoers file written for the original sudo can mean
+something else under sudo-rs in three ways:
 
-The write-ups we found describe the side where you lose access. The other half is the risk: if the dropped
-statement defined an alias that another rule *excludes*, the exclusion is now empty and the rule
-applies everywhere.
+1. **Skipped statements.** When sudo-rs meets a statement it cannot parse (an IP network in a
+   `Host_Alias`, a `+netgroup`, a wildcard inside command arguments, an unknown `Defaults`
+   option, a list longer than 127 items), it prints an error, drops the whole statement and
+   carries on. If the dropped statement defined an alias that another rule *excludes*, the
+   exclusion is now empty and the rule applies everywhere.
+2. **Statements read only in part.** When a statement parses but text is left over on the line,
+   sudo-rs prints "garbage at end of line" and *keeps the part it read*. In sudo-rs 0.2.13 a
+   backslash line continuation inside command arguments ends the command, and in 0.2.13 and
+   0.2.14 so does a tab. `/usr/bin/systemctl restart myapp.service` is then kept as
+   `/usr/bin/systemctl` with any arguments.
+3. **Names and patterns that match differently.** Host names, all-capitals words, and `[...]` in
+   command arguments.
 
 ```
 Host_Alias  PROD = db1, db2, 10.20.0.0/16
@@ -37,21 +45,22 @@ config-management repo before the upgrade, not after.
 
 | Option | |
 |---|---|
+| `--sudo-rs VERSION` | sudo-rs to model: `0.2.13` (Ubuntu 26.04, the default), `0.2.14` (Ubuntu 26.10), `0.2.15`, `main`; `26.04` and `26.10` also work |
 | `--hostname NAME` | this machine's `hostname` value; also checks short-name, FQDN and case matching |
 | `--visudo-errors FILE` | use the errors sudo-rs's own `visudo -c` printed instead of the built-in model |
 | `--json` | machine-readable output |
 | `--no-includes` | do not follow include lines |
 
-Exit status: `2` if anything can grant more under sudo-rs, `1` if lines are skipped or rules
-narrow or need review, `0` if the file means the same thing under both.
+Exit status: `2` if anything can grant more under sudo-rs, `1` if lines are skipped or read in
+part, or rules narrow or need review, `0` if the file means the same thing under both.
 
-## Example
+## Example: skipped statements
 
 `python3 sudo_rs_check.py examples/upgrade-trap.sudoers` (abridged):
 
 <!-- example-output -->
 ```text
-sudo-rs-check 0.1.0 (model of sudo-rs 0.2.15)
+sudo-rs-check 0.2.0 (model of sudo-rs 0.2.13, as in Ubuntu 26.04 LTS)
 1 file(s), 8 statement(s), 5 skipped by sudo-rs
 
 Skipped by sudo-rs
@@ -77,42 +86,105 @@ What that changes
 4 widen, 0 narrow, 1 to review, 1 note(s).
 ```
 
-The test suite checks that every line above is real output.
+## Example: statements read only in part
+
+`examples/continuation-trap.sudoers`:
+
+```
+deploy    ALL = (root) NOPASSWD: /usr/bin/systemctl \
+          restart myapp.service
+Cmnd_Alias  APP_LOGS = /usr/bin/journalctl \
+          -u myapp, /usr/bin/less /var/log/myapp.log
+%support  ALL = (root) APP_LOGS
+```
+
+`python3 sudo_rs_check.py examples/continuation-trap.sudoers` (abridged):
+
+<!-- example-output-continuation -->
+```text
+sudo-rs-check 0.2.0 (model of sudo-rs 0.2.13, as in Ubuntu 26.04 LTS)
+1 file(s), 3 statement(s), 0 skipped by sudo-rs, 2 read only in part
+
+Read only in part by sudo-rs
+  examples/continuation-trap.sudoers:2  deploy ALL = (root) NOPASSWD: /usr/bin/systemctl restart myapp.service
+      stops at line 3: a line continuation inside command arguments
+      kept: deploy ALL = (root) NOPASSWD: /usr/bin/systemctl
+  examples/continuation-trap.sudoers:4  Cmnd_Alias APP_LOGS = /usr/bin/journalctl -u myapp, /usr/bin/less /var/log/myapp.log
+      stops at line 5: a line continuation inside command arguments
+      kept: Cmnd_Alias APP_LOGS = /usr/bin/journalctl
+
+What that changes
+  WIDENS   examples/continuation-trap.sudoers:2  /usr/bin/systemctl is allowed with any arguments under sudo-rs (written: '/usr/bin/systemctl restart myapp.service')
+  ...
+  WIDENS   examples/continuation-trap.sudoers:6  /usr/bin/journalctl in Cmnd_Alias APP_LOGS is allowed with any arguments under sudo-rs (written: '/usr/bin/journalctl -u myapp')
+  ...
+  NARROWS  examples/continuation-trap.sudoers:6  '/usr/bin/less /var/log/myapp.log' in Cmnd_Alias APP_LOGS is dropped by sudo-rs: it is no longer granted
+  ...
+2 widen, 1 narrow, 0 to review, 0 note(s).
+```
+
+`deploy` may now run any `systemctl` command as root, and `%support` any `journalctl`
+command, whose pager can start a shell. This is the behaviour reported in sudo-rs
+[#1619](https://github.com/trifectatechfoundation/sudo-rs/issues/1619) for Ubuntu 26.04. Line
+continuations inside arguments work from sudo-rs 0.2.14 on
+([#1571](https://github.com/trifectatechfoundation/sudo-rs/issues/1571)) and tabs from 0.2.15 on
+([#1669](https://github.com/trifectatechfoundation/sudo-rs/issues/1669)). Keeping the part
+before "garbage at end of line" is still how sudo-rs works on main; whether it should be a hard
+error is open in [#1618](https://github.com/trifectatechfoundation/sudo-rs/issues/1618). sudo-rs
+prints the warning every time it runs, but nothing tells you which grant it widened.
+
+The test suite checks that every line in both examples above is real output.
 
 ## What it looks for
 
 **Skipped statements.** Network, IPv4, IPv6, wildcard and netgroup hosts; netgroup users;
-glob patterns in command arguments (only a final lone `*` is allowed); command digests and
+`*` and `?` in command arguments (only a final lone `*` is allowed); command digests and
 regular expressions; the `INTERCEPT` tag and the `CHROOT`, `TIMEOUT`, `NOTBEFORE`, `NOTAFTER`,
-`ROLE` and `TYPE` options; unknown or mistyped `Defaults` settings and values; lists over 127 items;
-`%h` in `@includedir`.
+`ROLE` and `TYPE` options; unknown or mistyped `Defaults` settings and values, including
+settings newer than the modelled version (`runcwd` from 0.2.14, `log_allowed` and
+`timestamp_type` from 0.2.15); lists over 127 items (alias definitions may hold 10,000 on main,
+[PR #1715](https://github.com/trifectatechfoundation/sudo-rs/pull/1715)); reserved words as
+alias names (from 0.2.14); `%h` in `@includedir`.
 
 **What a skipped statement changes.** Every alias it defined becomes undefined, and sudo-rs
-skips undefined aliases without a word. The tool follows each use of those aliases through
-nested aliases and works out the direction of the change. A lost exclusion (`!ALIAS`) in a
-granting rule, or a lost member of a deny rule, **widens**. A lost grant **narrows**. A skipped
-deny rule widens wherever another rule grants the same command. A skipped `Defaults` line also
-loses the supported settings that shared the line, such as `timestamp_timeout=0` next to an
-unsupported `logfile=`.
+skips undefined aliases in rules without a word (its visudo reports undefined aliases only
+inside other alias definitions; the original visudo warns about every use). The tool follows
+each use of those aliases through nested aliases and works out the direction of the change. A
+lost exclusion (`!ALIAS`) in a granting rule, or a lost member of a deny rule, **widens**. A
+lost grant **narrows**. A skipped deny rule widens wherever another rule grants the same
+command. A skipped `Defaults` line also loses the supported settings that shared the line, such
+as `timestamp_timeout=0` next to an unsupported `logfile=`.
+
+**Statements read only in part.** A tab (0.2.13, 0.2.14) or a line continuation (0.2.13) inside
+command arguments: the command loses its arguments (any arguments are then allowed, or for an
+exclusion, denied), and everything after it on the line is ignored, including later exclusions.
+After the error sudo-rs skips only to the end of that physical line, so later continuation lines
+are read as statements of their own. Those are reported too.
 
 **Names that match differently.** The original sudo compares a host name without a dot against
 the short host name, ignoring case. sudo-rs compares the whole `gethostname()` result exactly. An
 all-capitals word that is not a defined alias (`!DB01`) is a plain name to the original sudo, but
-sudo-rs treats it as an undefined alias and ignores it.
+sudo-rs treats it as an undefined alias and ignores it. In command arguments the original sudo
+reads `[...]` as a set of characters (fnmatch); sudo-rs 0.2.13 to 0.2.15 compares it as plain
+text, so `!/usr/bin/passwd [r]oot` no longer excludes `passwd root`. sudo-rs main rejects such
+lines instead ([PR #1731](https://github.com/trifectatechfoundation/sudo-rs/pull/1731)). This
+one was described first by
+[peculiarengineer.com](https://peculiarengineer.com/blog/sudo-rs-vs-gnu-sudo-ubuntu-26-04/) and
+[Frank Chu](https://dev.to/frankchu/11-of-25-sudo-checks-differ-i-ran-ubuntus-rust-sudo-2fj8).
 
 **Accepted but ignored.** Tags such as `LOG_INPUT` and `MAIL`, and settings such as `fqdn`,
 `env_delete` and `lecture`, are listed as notes.
 
 ## How far to trust it
 
-The sudo-rs behaviour is a model, read from the sudo-rs 0.2.15 source (`src/sudoers/tokens.rs`,
-`ast.rs`, `basic_parser.rs`, `mod.rs`, `src/defaults/mod.rs`, `src/system/mod.rs`) and the
-original sudo's `plugins/sudoers/match.c`. Ubuntu 26.04 was released with sudo-rs 0.2.13. The
-0.2.14 and 0.2.15 changelogs suggest the same checks apply there, except that reserved words as
-alias names are rejected only from 0.2.14 on. It can be wrong
-or fall behind new releases. On a machine that has sudo-rs, run its `visudo -c` and pass the
-output with `--visudo-errors`. The tool then uses the real parser's verdict on which lines are
-skipped and only adds the consequences.
+The sudo-rs behaviour is a model. It was read from the sudo-rs source at v0.2.13, v0.2.15 and
+main of 2026-12-02 (`src/sudoers/tokens.rs`, `ast.rs`, `basic_parser.rs`, `mod.rs`,
+`src/defaults/mod.rs`), the sudo-rs changelogs and issues #1571, #1618, #1619, #1669 and #1695,
+and the original sudo's `plugins/sudoers/match.c`. The differences between versions come from
+the changelogs and those issues. It can be wrong or fall behind new releases. On a machine that
+has sudo-rs, run its `visudo -c` and pass the output with `--visudo-errors`. The tool then uses
+the real parser's verdicts on which lines are skipped and where "garbage at end of line" cuts a
+statement short, and only adds the consequences.
 
 We have not yet run these predictions against the real binaries. The empirical test is
 pre-registered in [sudo-policy-diff](https://github.com/munimtechnologies/sudo-policy-diff)
@@ -120,8 +192,9 @@ pre-registered in [sudo-policy-diff](https://github.com/munimtechnologies/sudo-p
 was written with AI agents working for MV2 and has not yet been reviewed by a sudo maintainer.
 
 The sudo-rs maintainers treat differences in how a policy is read as compatibility issues
-rather than vulnerabilities (see [#1619](https://github.com/trifectatechfoundation/sudo-rs/issues/1619)).
-Some host-matching differences are intended: [#230](https://github.com/trifectatechfoundation/sudo-rs/issues/230),
+rather than vulnerabilities, because only the administrator writes sudoers (see
+[#1619](https://github.com/trifectatechfoundation/sudo-rs/issues/1619)). Some host-matching
+differences are intended: [#230](https://github.com/trifectatechfoundation/sudo-rs/issues/230),
 [#1466](https://github.com/trifectatechfoundation/sudo-rs/issues/1466) and
 [#1468](https://github.com/trifectatechfoundation/sudo-rs/issues/1468).
 The point here is not that sudo-rs is wrong. It is that a file written for one sudo can mean
@@ -132,6 +205,7 @@ something else under the other, and that is worth knowing before the upgrade.
 - Chris Siebenmann, *The Ubuntu 26.04 Rust sudo is not compatible with standard sudo* (2026-11-02), via [OSnews](https://www.osnews.com/story/146309/the-ubuntu-26-04-rust-sudo-is-not-compatible-with-standard-sudo/)
 - [sudo-rs on Ubuntu 26.04: every place it differs from the sudo you know](https://peculiarengineer.com/blog/sudo-rs-vs-gnu-sudo-ubuntu-26-04/)
 - [11 of 25 sudo checks differ: I ran Ubuntu's Rust sudo](https://dev.to/frankchu/11-of-25-sudo-checks-differ-i-ran-ubuntus-rust-sudo-2fj8)
+- bashsnippets.xyz, [Fix sudo-rs "wildcards are not allowed in command arguments"](https://bashsnippets.xyz/snippets/sudo-rs-wildcards-not-allowed), with a shell script that lists the rules sudo-rs rejects for argument wildcards, regexes and digests
 
 ## Licence
 

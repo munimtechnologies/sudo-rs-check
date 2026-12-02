@@ -1,0 +1,6 @@
+# continuation-trap.sudoers: valid for classic sudo. Long lines continued with a backslash.
+deploy    ALL = (root) NOPASSWD: /usr/bin/systemctl \
+          restart myapp.service
+Cmnd_Alias  APP_LOGS = /usr/bin/journalctl \
+          -u myapp, /usr/bin/less /var/log/myapp.log
+%support  ALL = (root) APP_LOGS

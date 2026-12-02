@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sudo-rs-check"
-version = "0.1.0"
-description = "Find sudoers lines that sudo-rs skips and the rules that grant more because of it"
+version = "0.2.0"
+description = "Find sudoers lines that sudo-rs skips or reads only in part, and the rules that grant more because of it"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.8"

@@ -24,12 +24,28 @@ def check(text, **kw):
     return m.check_text(text, path="s", **kw)
 
 
+def readme_block(marker):
+    with open(os.path.join(HERE, "README.md"), encoding="utf-8") as fh:
+        readme = fh.read()
+    block = re.search(r"<!-- %s -->\s*```text\n(.*?)```" % re.escape(marker), readme, re.S)
+    return block.group(1) if block else None
+
+
 class ParseTests(unittest.TestCase):
     def test_continuation_and_comments(self):
         lines = m.logical_lines("s", "# c\nalice ALL = /bin/ls, \\\n    /bin/cat  # tail\n#1000 ALL=ALL\n")
         self.assertEqual([(ln.first, ln.last) for ln in lines], [(2, 3), (4, 4)])
         self.assertEqual(" ".join(lines[0].text.split()), "alice ALL = /bin/ls, /bin/cat")
         self.assertEqual(lines[1].text, "#1000 ALL=ALL")
+
+    def test_line_positions(self):
+        (ln,) = m.logical_lines("s", "  a ALL = /bin/x \\\n  y\n")
+        self.assertEqual(len(ln.breaks), 1)
+        self.assertEqual(ln.text[ln.breaks[0]], " ")
+        self.assertEqual(ln.text[:ln.breaks[0]], "a ALL = /bin/x ")
+        self.assertEqual(ln.starts[0], -2)
+        self.assertEqual(ln.text[ln.starts[1]:], "  y")
+        self.assertEqual(ln.phys, ["  a ALL = /bin/x \\", "  y"])
 
     def test_rule_with_runas_tags_and_groups(self):
         st = m.parse_statement(m.Line("s", 1, 1,
@@ -56,8 +72,8 @@ class ParseTests(unittest.TestCase):
 
 
 class ModelTests(unittest.TestCase):
-    def skipped(self, text):
-        return [st.where for st in check(text).skipped]
+    def skipped(self, text, **kw):
+        return [st.where for st in check(text, **kw).skipped]
 
     def test_hosts(self):
         self.assertIsNone(m.check_host("web1.example.com"))
@@ -84,6 +100,12 @@ class ModelTests(unittest.TestCase):
         self.assertIn("regular", m.check_cmnd("^/usr/bin/.*$"))
         self.assertIn("fully qualified", m.check_cmnd("ls"))
 
+    def test_brackets_by_version(self):
+        cmd = "/usr/bin/systemctl restart app[12]"
+        for version in ("0.2.13", "0.2.14", "0.2.15"):
+            self.assertIsNone(m.check_cmnd(cmd, m.VERSIONS[version]), version)
+        self.assertIn("glob", m.check_cmnd(cmd, m.VERSIONS["main"]))
+
     def test_tags_and_options(self):
         self.assertEqual(self.skipped("alice ALL = INTERCEPT: /bin/sh\n"), ["s:1"])
         self.assertEqual(self.skipped("alice ALL = CHROOT=/srv /bin/sh\n"), ["s:1"])
@@ -99,12 +121,25 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(self.skipped("Defaults env_reset, !lecture, timestamp_timeout=5, "
                                       "env_keep += \"LANG\", secure_path=\"/usr/bin:/bin\"\n"), [])
 
+    def test_defaults_by_version(self):
+        self.assertEqual(self.skipped("Defaults !log_allowed\n"), ["s:1"])
+        self.assertEqual(self.skipped("Defaults !log_allowed\n", sudo_rs="0.2.15"), [])
+        self.assertEqual(self.skipped("Defaults runcwd=/srv\n", sudo_rs="26.04"), ["s:1"])
+        self.assertEqual(self.skipped("Defaults runcwd=/srv\n", sudo_rs="26.10"), [])
+
     def test_list_limit(self):
         users = ", ".join("u%d" % i for i in range(130))
         rep = check("User_Alias BIG = %s\nALL, !BIG ALL = ALL\n" % users)
         self.assertEqual([st.where for st in rep.skipped], ["s:1"])
         self.assertIn("too many items", rep.skipped[0].problems[0])
         self.assertEqual(effects(rep), [("widens", "s:2")])
+        rep = check("User_Alias BIG = %s\nALL, !BIG ALL = ALL\n" % users, sudo_rs="main")
+        self.assertEqual(rep.skipped, [])
+        self.assertEqual(effects(rep), [])
+
+    def test_unknown_version(self):
+        with self.assertRaises(ValueError):
+            check("alice ALL = ALL\n", sudo_rs="9.9")
 
 
 class ConsequenceTests(unittest.TestCase):
@@ -151,6 +186,24 @@ class ConsequenceTests(unittest.TestCase):
         self.assertEqual(rep.skipped, [])
         self.assertEqual(effects(rep), [("widens", "s:1")])
 
+    def test_undefined_cmnd_alias_note(self):
+        rep = check("alice ALL = ALL, !NOPE\n")
+        self.assertEqual(effects(rep), [])
+        self.assertIn("Cmnd_Alias NOPE is used here but never defined",
+                      [f.title for f in rep.findings])
+
+    def test_bracket_exclusion_widens(self):
+        text = "alice ALL = ALL, !/usr/bin/passwd [r]oot\n"
+        self.assertEqual(effects(check(text)), [("widens", "s:1")])
+        self.assertEqual(effects(check(text, sudo_rs="0.2.15")), [("widens", "s:1")])
+        rep = check(text, sudo_rs="main")
+        self.assertEqual([st.where for st in rep.skipped], ["s:1"])
+        self.assertEqual(effects(rep), [("review", "s:1")])
+
+    def test_bracket_grant_narrows(self):
+        rep = check("bob ALL = /usr/bin/systemctl restart app[12]\n")
+        self.assertEqual(effects(rep), [("narrows", "s:1")])
+
     def test_hostname_short_name(self):
         text = "alice ALL, !web1 = ALL\nbob web1 = ALL\n"
         self.assertEqual(effects(check(text)), [])
@@ -171,11 +224,14 @@ class ConsequenceTests(unittest.TestCase):
 
     def test_ubuntu_default_is_clean(self):
         with open(os.path.join(HERE, "examples", "ubuntu-default.sudoers"), encoding="utf-8") as fh:
-            rep = m.check_text(fh.read(), path="sudoers")
-        self.assertEqual(rep.skipped, [])
-        self.assertEqual(effects(rep), [])
-        self.assertEqual(rep.exit_code, 0)
-        self.assertEqual(len(rep.statements), 7)
+            text = fh.read()
+        for version in m.VERSIONS:
+            rep = m.check_text(text, path="sudoers", sudo_rs=version)
+            self.assertEqual(rep.skipped, [], version)
+            self.assertEqual(rep.truncated, [], version)
+            self.assertEqual(effects(rep), [], version)
+            self.assertEqual(rep.exit_code, 0, version)
+            self.assertEqual(len(rep.statements), 7, version)
 
     def test_visudo_errors_replace_model(self):
         text = "Host_Alias PROD = db1, db2\nalice ALL, !PROD = ALL\n"
@@ -185,6 +241,91 @@ class ConsequenceTests(unittest.TestCase):
         self.assertEqual([st.where for st in rep.skipped], ["s:1"])
         self.assertEqual(effects(rep), [("widens", "s:2")])
         self.assertEqual(rep.skipped[0].problems, ["some future parse error"])
+
+
+class PartialReadTests(unittest.TestCase):
+    """sudo-rs keeps what it parsed before 'garbage at end of line' (issues #1618, #1619)."""
+
+    ISSUE_1619 = "testuser ALL=(ALL) NOPASSWD: /bin/echo \\\n   hello world\n"
+
+    def test_issue_1619_continuation_drops_arguments(self):
+        rep = check(self.ISSUE_1619)
+        self.assertEqual(rep.skipped, [])
+        self.assertEqual([st.where for st in rep.truncated], ["s:1"])
+        cut = rep.truncated[0].cut
+        self.assertEqual(cut.kept, "testuser ALL=(ALL) NOPASSWD: /bin/echo")
+        self.assertEqual(cut.line, 2)
+        self.assertEqual(cut.reason, m.CUT_CONTINUATION)
+        self.assertEqual(effects(rep), [("widens", "s:1")])
+        self.assertTrue(rep.findings[0].title.startswith("/bin/echo is allowed with any arguments"))
+        self.assertEqual(rep.exit_code, 2)
+
+    def test_continuation_is_fine_from_0214(self):
+        for version in ("0.2.14", "0.2.15", "main"):
+            rep = check(self.ISSUE_1619, sudo_rs=version)
+            self.assertEqual(rep.truncated, [], version)
+            self.assertEqual(effects(rep), [], version)
+            self.assertEqual(rep.exit_code, 0, version)
+
+    def test_issue_1571_remaining_lines_become_statements(self):
+        rep = check("dabo ALL=(root) NOPASSWD: /usr/bin/true \\\n    arg1 \\\n    arg2\n")
+        self.assertEqual([st.where for st in rep.truncated], ["s:1"])
+        self.assertEqual(rep.truncated[0].cut.line, 2)
+        self.assertEqual([st.where for st in rep.skipped], ["s:3"])
+        self.assertEqual(rep.skipped[0].fragment_of, "s:1")
+        self.assertEqual(effects(rep), [("widens", "s:1")])
+
+    def test_continuation_between_commands_is_fine(self):
+        rep = check("alice ALL = /bin/ls, \\\n    /bin/cat\nbob ALL = /bin/ls \\\n    , /bin/cat\n")
+        self.assertEqual(rep.truncated, [])
+        self.assertEqual(effects(rep), [])
+
+    def test_tab_in_arguments(self):
+        text = "deploy ALL = (root) /usr/bin/systemctl\trestart myapp\n"
+        for version in ("0.2.13", "0.2.14"):
+            rep = check(text, sudo_rs=version)
+            self.assertEqual([st.where for st in rep.truncated], ["s:1"], version)
+            self.assertEqual(rep.truncated[0].cut.reason, m.CUT_TAB)
+            self.assertEqual(effects(rep), [("widens", "s:1")], version)
+        self.assertEqual(effects(check(text, sudo_rs="0.2.15")), [])
+
+    def test_tab_outside_commands_is_fine(self):
+        rep = check("root\tALL=(ALL:ALL) ALL\nalice ALL = /bin/ls\t, /bin/cat\n")
+        self.assertEqual(rep.truncated, [])
+        self.assertEqual(effects(rep), [])
+
+    def test_cut_drops_later_exclusion(self):
+        rep = check("ops ALL = (root) /usr/bin/systemctl restart\tapp, !/usr/bin/su\n")
+        self.assertEqual(rep.truncated[0].cut.kept, "ops ALL = (root) /usr/bin/systemctl restart")
+        self.assertEqual(effects(rep), [("widens", "s:1"), ("review", "s:1")])
+
+    def test_cmnd_alias_read_in_part(self):
+        rep = check("Cmnd_Alias SAFE = /usr/bin/systemctl \\\n    status nginx, /usr/bin/less\n"
+                    "ops ALL = SAFE\n")
+        self.assertEqual([st.where for st in rep.truncated], ["s:1"])
+        self.assertEqual(effects(rep), [("widens", "s:3"), ("narrows", "s:3")])
+        rep = check("Cmnd_Alias SAFE = /usr/bin/systemctl \\\n    status nginx, /usr/bin/less\n"
+                    "ops ALL = ALL, !SAFE\n")
+        self.assertEqual(effects(rep), [("widens", "s:3"), ("narrows", "s:3")])
+        titles = [f.title for f in rep.findings]
+        self.assertIn("the exclusion of '/usr/bin/less' in Cmnd_Alias SAFE is dropped by sudo-rs",
+                      titles)
+
+    def test_visudo_garbage_keeps_prefix(self):
+        rep = check(self.ISSUE_1619, sudo_rs="0.2.14", visudo_text="s:2:4: garbage at end of line\n")
+        self.assertEqual(rep.skipped, [])
+        self.assertEqual([st.where for st in rep.truncated], ["s:1"])
+        self.assertEqual(rep.truncated[0].cut.kept, "testuser ALL=(ALL) NOPASSWD: /bin/echo")
+        self.assertEqual(rep.truncated[0].cut.reason, m.CUT_VISUDO)
+        self.assertEqual(effects(rep), [("widens", "s:1")])
+
+    def test_visudo_fragment_error_goes_to_fragment(self):
+        text = "dabo ALL=(root) NOPASSWD: /usr/bin/true \\\n    arg1 \\\n    arg2\n"
+        errors = "stdin:2:5: syntax error: garbage at end of line\nstdin:3:9: expected host name\n"
+        rep = m.check_text(text, path="stdin", visudo_text=errors, sudo_rs="0.2.15")
+        self.assertEqual([st.where for st in rep.truncated], ["stdin:1"])
+        self.assertEqual([st.where for st in rep.skipped], ["stdin:3"])
+        self.assertEqual(effects(rep), [("widens", "stdin:1")])
 
 
 class ExampleTests(unittest.TestCase):
@@ -204,14 +345,32 @@ class ExampleTests(unittest.TestCase):
             ("review", "examples/upgrade-trap.sudoers:6")])
 
     def test_readme_example_is_real_output(self):
-        with open(os.path.join(HERE, "README.md"), encoding="utf-8") as fh:
-            readme = fh.read()
-        block = re.search(r"<!-- example-output -->\s*```text\n(.*?)```", readme, re.S)
+        block = readme_block("example-output")
         self.assertIsNotNone(block, "README example block missing")
         produced = set(line.rstrip() for line in self.output.splitlines())
-        for line in block.group(1).splitlines():
+        for line in block.splitlines():
             if line.strip() and line.strip() != "...":
                 self.assertIn(line.rstrip(), produced)
+
+    def test_continuation_example(self):
+        path = "examples/continuation-trap.sudoers"
+        with open(os.path.join(HERE, "examples", "continuation-trap.sudoers"),
+                  encoding="utf-8") as fh:
+            text = fh.read()
+        rep = m.check_text(text, path=path)
+        self.assertEqual(rep.exit_code, 2)
+        self.assertEqual(rep.skipped, [])
+        self.assertEqual([st.line.first for st in rep.truncated], [2, 4])
+        self.assertEqual(effects(rep), [("widens", path + ":2"), ("widens", path + ":6"),
+                                        ("narrows", path + ":6")])
+        block = readme_block("example-output-continuation")
+        self.assertIsNotNone(block, "README continuation example block missing")
+        produced = set(line.rstrip() for line in m.render_text(rep).splitlines())
+        for line in block.splitlines():
+            if line.strip() and line.strip() != "...":
+                self.assertIn(line.rstrip(), produced)
+        later = m.check_text(text, path=path, sudo_rs="0.2.14")
+        self.assertEqual((later.truncated, effects(later), later.exit_code), ([], [], 0))
 
     def test_cli_and_json(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -225,6 +384,21 @@ class ExampleTests(unittest.TestCase):
             data = json.loads(buf.getvalue())
             self.assertEqual(data["summary"]["widens"], 1)
             self.assertEqual(len(data["skipped"]), 1)
+            self.assertEqual(data["sudo_rs"], "0.2.13")
+
+    def test_cli_version_option(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "sudoers")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("deploy ALL = (root) /usr/bin/systemctl\trestart myapp\n")
+            for args, want in (([], 2), (["--sudo-rs", "26.10"], 2),
+                               (["--sudo-rs", "0.2.15"], 0)):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = m.main([path, "--json"] + args)
+                self.assertEqual(code, want, args)
+                data = json.loads(buf.getvalue())
+                self.assertEqual(len(data["truncated"]), 1 if want else 0, args)
 
     def test_includes(self):
         with tempfile.TemporaryDirectory() as tmp:

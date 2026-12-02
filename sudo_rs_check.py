@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Munim, Inc. (MV2, mv2@munimtech.com)
-"""sudo-rs-check: find the sudoers lines Ubuntu's sudo-rs skips, and what that does to the rest.
+"""sudo-rs-check: find the sudoers lines Ubuntu's sudo-rs skips or reads only in part, and what
+that does to the rest.
 
-Ubuntu 26.04 LTS made sudo-rs its default sudo. When sudo-rs meets a sudoers statement it cannot
-parse, it reports the error, drops the whole statement and carries on with the rest of the file.
-That is usually harmless, but not always: if the dropped statement defined an alias that another
-rule uses as an exclusion (``%devops ALL, !PROD = ALL``), or was itself a deny rule, the rules that
-remain can allow more under sudo-rs than they did under the original sudo. visudo reports the
-parse error; this tool reports the consequence.
+Ubuntu 26.04 LTS made sudo-rs its default sudo. sudo-rs reads some sudoers files differently from
+the original sudo, in three ways that matter:
 
-The sudo-rs behaviour modelled here was read from the sudo-rs 0.2.15 source (see MODEL). It is a
-model and can be wrong. Confirm with sudo-rs's own ``visudo -c`` and pass its output with
-``--visudo-errors`` to use the real parser's verdicts instead of the model's.
+1. A statement it cannot parse is reported and dropped, and the rest of the file is used. If the
+   dropped statement defined an alias that another rule uses as an exclusion
+   (``%devops ALL, !PROD = ALL``), or was itself a deny rule, what remains can allow more.
+2. When a statement parses but text is left over on the line, sudo-rs reports "garbage at end of
+   line" and KEEPS the part it read. In sudo-rs 0.2.13 (Ubuntu 26.04) a line continuation inside
+   command arguments, and in 0.2.13-0.2.14 a tab between arguments, ends the command early, so
+   ``/usr/bin/systemctl restart app`` is kept as ``/usr/bin/systemctl`` with any arguments.
+3. Some names and patterns match differently (host names, all-capitals words, [...] in
+   command arguments).
+
+visudo reports the parse errors; this tool reports the consequences. The sudo-rs behaviour is a
+model read from the sudo-rs source and issue tracker (see VERSIONS). It can be wrong. Confirm with
+sudo-rs's own ``visudo -c`` and pass its output with ``--visudo-errors`` to use the real parser's
+verdicts instead of the model's.
 
 Standard library only. Apache-2.0.
 """
@@ -26,10 +34,10 @@ import sys
 from dataclasses import dataclass, field
 from typing import Dict, Iterator, List, Optional, Tuple
 
-__version__ = "0.1.0"
-MODEL = "sudo-rs 0.2.15"
-MODEL_SOURCES = ("src/sudoers/tokens.rs, ast.rs, basic_parser.rs, char_stream.rs, mod.rs; "
-                 "src/defaults/mod.rs; src/system/mod.rs (read 2026-11-29)")
+__version__ = "0.2.0"
+MODEL_SOURCES = ("sudo-rs src/sudoers (tokens.rs, ast.rs, basic_parser.rs, mod.rs), "
+                 "src/defaults/mod.rs at v0.2.13, v0.2.15 and main (read 2026-11-29 and "
+                 "2026-12-02); issues #1571, #1618, #1619, #1669, #1695; PRs #1715, #1731")
 
 ALIAS_KINDS = {"User_Alias": "user", "Runas_Alias": "runas", "Host_Alias": "host",
                "Cmnd_Alias": "cmnd", "Cmd_Alias": "cmnd"}
@@ -51,6 +59,26 @@ LIST_LIMIT = 127
 TOKEN_LIMIT = 255
 COMMAND_LIMIT = 1024
 
+# What differs between the sudo-rs versions people run. Ubuntu 26.04 LTS ships 0.2.13 and
+# Ubuntu 26.10 ships 0.2.14 (Launchpad, 2026-12-02).
+VERSIONS = {
+    "0.2.13": {"label": "sudo-rs 0.2.13, as in Ubuntu 26.04 LTS", "reserved": {"ALL"},
+               "missing": {"runcwd", "log_allowed", "timestamp_type"}, "tab_args": False,
+               "continuation_args": False, "bracket_error": False, "alias_limit": LIST_LIMIT},
+    "0.2.14": {"label": "sudo-rs 0.2.14, as in Ubuntu 26.10", "reserved": RESERVED,
+               "missing": {"log_allowed", "timestamp_type"}, "tab_args": False,
+               "continuation_args": True, "bracket_error": False, "alias_limit": LIST_LIMIT},
+    "0.2.15": {"label": "sudo-rs 0.2.15", "reserved": RESERVED, "missing": set(),
+               "tab_args": True, "continuation_args": True, "bracket_error": False,
+               "alias_limit": LIST_LIMIT},
+    "main": {"label": "sudo-rs main of 2026-12-02 (unreleased)", "reserved": RESERVED,
+             "missing": set(), "tab_args": True, "continuation_args": True,
+             "bracket_error": True, "alias_limit": 10000},
+}
+VERSION_NAMES = {"26.04": "0.2.13", "ubuntu-26.04": "0.2.13", "26.10": "0.2.14",
+                 "ubuntu-26.10": "0.2.14"}
+DEFAULT_VERSION = "0.2.13"
+
 # Command tags (src/sudoers/ast.rs, MetaOrTag::parse).
 TAGS_OK = {"PASSWD", "NOPASSWD", "SETENV", "NOSETENV", "EXEC", "NOEXEC", "NOFOLLOW", "NOINTERCEPT"}
 TAGS_IGNORED = {"LOG_INPUT", "NOLOG_INPUT", "LOG_OUTPUT", "NOLOG_OUTPUT", "MAIL", "NOMAIL", "FOLLOW"}
@@ -65,6 +93,7 @@ OPTIONS_FATAL = {
     "ROLE": "SELinux role based access control is not yet supported by sudo-rs",
     "TYPE": "SELinux role based access control is not yet supported by sudo-rs",
 }
+OPTION_NAMES = OPTIONS_OK | set(OPTIONS_FATAL)
 
 # Defaults settings (src/defaults/mod.rs). Anything else is "unknown setting", a hard error.
 FLAGS = {"always_query_group_plugin", "always_set_home", "env_reset", "fqdn", "ignore_dot",
@@ -91,6 +120,23 @@ EFFECT_ORDER = {"widens": 0, "narrows": 1, "review": 2, "note": 3}
 RESULT = {"widens": "Result: sudo-rs can allow what classic sudo denies here.",
           "narrows": "Result: sudo-rs can refuse what classic sudo allows here."}
 
+CUT_TAB = "a tab inside command arguments"
+CUT_CONTINUATION = "a line continuation inside command arguments"
+CUT_VISUDO = "visudo -c: garbage at end of line"
+
+
+def resolve_version(name: Optional[str]) -> str:
+    name = name or DEFAULT_VERSION
+    name = VERSION_NAMES.get(name, name)
+    if name not in VERSIONS:
+        raise ValueError("unknown sudo-rs version %r (known: %s)"
+                         % (name, ", ".join(list(VERSIONS) + list(VERSION_NAMES))))
+    return name
+
+
+def _v(v: Optional[dict]) -> dict:
+    return v if v is not None else VERSIONS[DEFAULT_VERSION]
+
 
 # --------------------------------------------------------------------------- data
 
@@ -101,6 +147,9 @@ class Line:
     first: int
     last: int
     text: str
+    breaks: List[int] = field(default_factory=list)   # offsets in text where a line was continued
+    starts: List[int] = field(default_factory=list)   # offset in text of each physical line
+    phys: List[str] = field(default_factory=list)     # the physical lines, as written
 
 
 @dataclass
@@ -135,6 +184,15 @@ class Setting:
 
 
 @dataclass
+class Cut:
+    offset: int        # where sudo-rs stops reading the statement
+    reason: str
+    kept: str          # the text sudo-rs keeps
+    rs: object         # Stmt parsed from the kept text
+    line: int          # physical line of the "garbage at end of line" error
+
+
+@dataclass
 class Stmt:
     line: Line
     kind: str = "unparsed"          # rule | alias | defaults | include | unparsed
@@ -147,6 +205,8 @@ class Stmt:
     problems: List[str] = field(default_factory=list)   # why sudo-rs skips the statement
     notes: List[str] = field(default_factory=list)      # accepted by sudo-rs but ignored
     error: str = ""                                     # why this tool could not read it
+    cut: Optional[Cut] = None                           # sudo-rs keeps only part of it
+    fragment_of: str = ""                               # continuation line read on its own
 
     @property
     def where(self) -> str:
@@ -175,10 +235,15 @@ class Report:
     visudo: bool = False
     load_notes: List[str] = field(default_factory=list)
     unmatched: List[str] = field(default_factory=list)
+    version: str = DEFAULT_VERSION
 
     @property
     def skipped(self) -> List[Stmt]:
         return [st for st in self.statements if st.skipped]
+
+    @property
+    def truncated(self) -> List[Stmt]:
+        return [st for st in self.statements if st.cut and not st.skipped]
 
     def count(self, effect: str) -> int:
         return sum(1 for f in self.findings if f.effect == effect)
@@ -187,7 +252,7 @@ class Report:
     def exit_code(self) -> int:
         if self.count("widens"):
             return 2
-        if self.skipped or self.count("narrows") or self.count("review"):
+        if self.skipped or self.truncated or self.count("narrows") or self.count("review"):
             return 1
         return 0
 
@@ -218,8 +283,11 @@ def _strip_comment(s: str) -> str:
     return s
 
 
-def logical_lines(path: str, text: str) -> List[Line]:
-    """Join backslash continuations, drop comments and blank lines."""
+def logical_lines(path: str, text: str, base: int = 1) -> List[Line]:
+    """Join backslash continuations, drop comments and blank lines.
+
+    Each Line remembers where its physical lines start and where they were joined, so that the
+    places where sudo-rs stops reading can be found again."""
     phys = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     out: List[Line] = []
     i = 0
@@ -230,15 +298,22 @@ def logical_lines(path: str, text: str) -> List[Line]:
         if head.startswith("#") and not INCLUDE_RE.match(head) and not re.match(r"#[0-9]", head):
             i += 1
             continue
+        starts_raw = [0]
+        breaks_raw: List[int] = []
         while _continues(buf) and i + 1 < len(phys):
             i += 1
+            breaks_raw.append(len(buf) - 1)
             buf = buf[:-1] + " " + phys[i]
+            starts_raw.append(breaks_raw[-1] + 1)
         if _continues(buf):
             buf = buf[:-1]
+        lead = len(buf) - len(buf.lstrip())
         stripped = buf.strip()
         body = stripped if INCLUDE_RE.match(stripped) else _strip_comment(buf).strip()
         if body:
-            out.append(Line(path, start + 1, i + 1, body))
+            out.append(Line(path, start + base, i + base, body,
+                            [b - lead for b in breaks_raw], [s - lead for s in starts_raw],
+                            phys[start:i + 1]))
         i += 1
     return out
 
@@ -330,16 +405,28 @@ def _split_ws(s: str) -> List[str]:
     return words
 
 
-def _has_glob(arg: str) -> bool:
+def _norm(name: str) -> str:
+    return " ".join(_split_ws(name))
+
+
+def _has_glob(arg: str, chars: str = "*?[") -> bool:
     i = 0
     while i < len(arg):
         if arg[i] == "\\":
             i += 2
             continue
-        if arg[i] in "*?[":
+        if arg[i] in chars:
             return True
         i += 1
     return False
+
+
+def _bracket_arg(name: str) -> bool:
+    """True if a command's arguments use a [...] pattern (classic sudo: fnmatch character set)."""
+    words = _split_ws(name)
+    if len(words) < 2 or not words[0].startswith("/"):
+        return False
+    return any(_has_glob(arg, "[") for arg in words[1:])
 
 
 def parse_item(raw: str) -> Item:
@@ -576,7 +663,8 @@ def check_user(name: str) -> Optional[str]:
     return None
 
 
-def check_cmnd(name: str) -> Optional[str]:
+def check_cmnd(name: str, v: Optional[dict] = None) -> Optional[str]:
+    v = _v(v)
     if name == "ALL" or ALIAS_RE.match(name):
         return None
     if DIGEST_RE.match(name):
@@ -599,28 +687,36 @@ def check_cmnd(name: str) -> Optional[str]:
         return "regular expressions are not supported by sudo-rs"
     if args and args[-1] in ('""', "*"):
         args = args[:-1]
+    # sudo-rs up to 0.2.15 rejects * and ? in arguments; [ is accepted and compared literally.
+    # sudo-rs main (PR #1731, 2026-11-16) rejects [ as well.
+    chars = "*?[" if v["bracket_error"] else "*?"
     for arg in args:
-        if _has_glob(arg):
+        if _has_glob(arg, chars):
             return ("argument '%s': glob patterns are not allowed in command arguments "
                     "(sudo-rs allows only a final lone *)" % arg)
     return None
 
 
-_CHECKERS = {"host": check_host, "user": check_user, "runas": check_user, "cmnd": check_cmnd}
-
-
-def _check_list(items: List[Item], kind: str, problems: List[str]) -> None:
-    if len(items) > LIST_LIMIT:
-        problems.append("too many items in list (%d; sudo-rs allows %d)" % (len(items), LIST_LIMIT))
+def _check_list(items: List[Item], kind: str, problems: List[str], v: Optional[dict] = None,
+                limit: int = LIST_LIMIT) -> None:
+    if len(items) > limit:
+        problems.append("too many items in list (%d; sudo-rs allows %d)" % (len(items), limit))
     for item in items:
-        msg = _CHECKERS[kind](item.name)
+        if kind == "cmnd":
+            msg = check_cmnd(item.name, v)
+        elif kind == "host":
+            msg = check_host(item.name)
+        else:
+            msg = check_user(item.name)
         if msg:
             problems.append(msg)
 
 
-def check_setting(s: Setting, problems: List[str], notes: List[str]) -> None:
+def check_setting(s: Setting, problems: List[str], notes: List[str],
+                  v: Optional[dict] = None) -> None:
+    v = _v(v)
     name = s.name
-    if name not in KNOWN_SETTINGS:
+    if name not in KNOWN_SETTINGS or name in v["missing"]:
         problems.append("unknown setting: '%s'" % name)
         return
     if name in IGNORED_SETTINGS:
@@ -657,24 +753,25 @@ def _dedupe(values: List[str]) -> List[str]:
     return out
 
 
-def check_statement(st: Stmt) -> None:
+def check_statement(st: Stmt, v: Optional[dict] = None) -> None:
     """Fill st.problems (sudo-rs drops the statement) and st.notes (accepted, ignored)."""
+    v = _v(v)
     p: List[str] = []
     n: List[str] = []
     if st.kind == "alias":
         for kind, name, items in st.aliases:
-            if name in RESERVED:
+            if name in v["reserved"]:
                 p.append("reserved word %s used as an alias name" % name)
-            _check_list(items, kind, p)
+            _check_list(items, kind, p, v, v["alias_limit"])
     elif st.kind == "defaults":
         if st.scope:
-            _check_list(st.scope_items, SCOPE_KIND[st.scope], p)
+            _check_list(st.scope_items, SCOPE_KIND[st.scope], p, v)
         for s in st.settings:
-            check_setting(s, p, n)
+            check_setting(s, p, n, v)
     elif st.kind == "rule":
-        _check_list(st.users, "user", p)
+        _check_list(st.users, "user", p, v)
         for g in st.groups:
-            _check_list(g.hosts, "host", p)
+            _check_list(g.hosts, "host", p, v)
             if len(g.cmnds) > LIST_LIMIT:
                 p.append("too many items in list (%d; sudo-rs allows %d)"
                          % (len(g.cmnds), LIST_LIMIT))
@@ -689,10 +786,10 @@ def check_statement(st: Stmt) -> None:
                     elif w not in OPTIONS_OK and w not in TAGS_OK:
                         p.append("unsupported modifier '%s'" % w)
                 if c.runas_users is not None:
-                    _check_list(c.runas_users, "runas", p)
+                    _check_list(c.runas_users, "runas", p, v)
                 if c.runas_groups is not None:
-                    _check_list(c.runas_groups, "runas", p)
-                msg = check_cmnd(c.item.name)
+                    _check_list(c.runas_groups, "runas", p, v)
+                msg = check_cmnd(c.item.name, v)
                 if msg:
                     p.append(msg)
     elif st.kind == "include":
@@ -701,6 +798,146 @@ def check_statement(st: Stmt) -> None:
             p.append("sudo-rs rejects %h in @includedir paths")
     st.problems = _dedupe(p)
     st.notes = _dedupe(n)
+
+
+# --------------------------------------------------------------------------- partial reads
+
+# A command item: optional run-as list, options and tags, optional '!', then a path or sudoedit.
+_CMD_START = re.compile(r'\s*(?:\([^)]*\)\s*)?'
+                        r'(?:(?:[A-Z_]+=(?:"(?:[^"\\]|\\.)*"|\S+)|[A-Z_]+:)\s*)*'
+                        r'(?:!\s*)*(?:/|sudoedit(?:\s|$))')
+
+
+def _in_command(prefix: str) -> bool:
+    """True if `prefix` ends inside a command (its path already read) of a command list."""
+    eq = -1
+    for i, ch in _scan(prefix):
+        if ch != "=":
+            continue
+        m = re.search(r"([A-Za-z_]+)\s*$", prefix[:i])
+        if m and m.group(1) in OPTION_NAMES:
+            continue
+        eq = i
+    if eq < 0:
+        return False
+    item = split_top(prefix[eq + 1:], ",")[-1]
+    return bool(_CMD_START.match(item))
+
+
+def find_cut(st: Stmt, v: Optional[dict] = None) -> Optional[Tuple[int, str]]:
+    """Where the modelled sudo-rs stops reading a statement and reports garbage at end of line.
+
+    sudo-rs keeps a statement that parsed and reports any text left on the line as "garbage at
+    end of line" (basic_parser.rs parse_lines; issue #1618). Its command token ends at a tab
+    before 0.2.15 (#1669) and at a line continuation before 0.2.14 (#1571, #1619)."""
+    v = _v(v)
+    if st.kind == "rule":
+        pass
+    elif st.kind == "alias" and st.line.text.split(None, 1)[0] in ("Cmnd_Alias", "Cmd_Alias"):
+        pass
+    else:
+        return None
+    text = st.line.text
+    cands: List[Tuple[int, str]] = []
+    if not v["tab_args"]:
+        cands += [(i, CUT_TAB) for i, ch in enumerate(text) if ch == "\t"]
+    if not v["continuation_args"]:
+        cands += [(b, CUT_CONTINUATION) for b in st.line.breaks if 0 < b < len(text)]
+    for off, why in sorted(cands):
+        rest = text[off:].lstrip(" \t")
+        if not rest or rest[0] in ",:":
+            continue
+        if _in_command(text[:off]):
+            return off, why
+    return None
+
+
+def _same_path(a: str, b: str) -> bool:
+    return (os.path.normpath(a) == os.path.normpath(b)
+            or os.path.basename(a) == os.path.basename(b))
+
+
+def _visudo_cut(ln: Line, garbage: List[Tuple[str, int, int]]) -> Optional[Tuple[int, str]]:
+    for path, num, col in garbage:
+        if not (_same_path(ln.path, path) and ln.first <= num <= ln.last):
+            continue
+        idx = num - ln.first
+        base = ln.starts[idx] if idx < len(ln.starts) else 0
+        off = base + col - 1
+        if 0 < off <= len(ln.text):
+            return off, CUT_VISUDO
+    return None
+
+
+def _garbage_phys(ln: Line, off: int) -> int:
+    j = off
+    while j < len(ln.text) and ln.text[j] in " \t":
+        j += 1
+    pi = 0
+    for idx, s in enumerate(ln.starts):
+        if s <= j:
+            pi = idx
+    return pi
+
+
+def expand(ln: Line, v: Optional[dict] = None,
+           garbage: Optional[List[Tuple[str, int, int]]] = None) -> List[Stmt]:
+    """Parse one logical line the way sudo-rs reads it: whole, skipped, or in part.
+
+    When sudo-rs stops early, it skips to the end of that physical line only, so the remaining
+    continuation lines are read as statements of their own."""
+    v = _v(v)
+    st = parse_statement(ln)
+    check_statement(st, v)
+    if st.kind == "unparsed":
+        return [st]
+    found = find_cut(st, v) if garbage is None else _visudo_cut(ln, garbage)
+    if not found:
+        return [st]
+    off, why = found
+    kept = ln.text[:off].rstrip()
+    rs = parse_statement(Line(ln.path, ln.first, ln.last, kept))
+    check_statement(rs, v)
+    if rs.kind != st.kind:
+        return [st]
+    if garbage is None and rs.problems:
+        st.problems = rs.problems     # sudo-rs fails before it reaches the cut
+        return [st]
+    pi = _garbage_phys(ln, off)
+    st.cut = Cut(off, why, kept, rs, ln.first + pi)
+    st.problems = []
+    st.notes = rs.notes
+    out = [st]
+    rest = ln.phys[pi + 1:]
+    if rest:
+        for frag in logical_lines(ln.path, "\n".join(rest), base=ln.first + pi + 1):
+            for fst in expand(frag, v, garbage):
+                if not fst.fragment_of:
+                    fst.fragment_of = st.where
+                if fst.kind == "unparsed":
+                    fst.problems = ["read by sudo-rs as a statement of its own; it does not parse"]
+                out.append(fst)
+    return out
+
+
+def _compare_cmds(orig: List[Item], kept: List[Item]) -> List[Tuple[Item, str, str]]:
+    """What a partial read did to a command list: (item, 'anyargs'|'fewer'|'lost', kept name)."""
+    changes = []
+    n = len(kept)
+    for i, it in enumerate(orig):
+        if i < n - 1:
+            continue
+        if i == n - 1:
+            k = kept[i]
+            if _norm(k.name) == _norm(it.name):
+                continue
+            if len(_split_ws(k.name)) == 1 and len(_split_ws(it.name)) > 1:
+                changes.append((it, "anyargs", k.name))
+            else:
+                changes.append((it, "fewer", k.name))
+        else:
+            changes.append((it, "lost", ""))
+    return changes
 
 
 # --------------------------------------------------------------------------- consequences
@@ -723,18 +960,32 @@ def _short(text: str, width: int = 96) -> str:
 
 
 class _Analysis:
-    def __init__(self, stmts: List[Stmt], hostname: Optional[str]):
+    def __init__(self, stmts: List[Stmt], hostname: Optional[str], v: Optional[dict] = None):
         self.stmts = stmts
         self.hostname = hostname
+        self.v = _v(v)
         self.classic: Dict[Tuple[str, str], Tuple[Stmt, List[Item]]] = {}
         self.rs: Dict[Tuple[str, str], Tuple[Stmt, List[Item]]] = {}
+        self.alias_cut: Dict[str, List[Tuple[Item, str, str]]] = {}
+        self.alias_cut_def: Dict[str, Stmt] = {}
         for st in stmts:
             if st.kind != "alias":
                 continue
             for kind, name, items in st.aliases:
                 self.classic.setdefault((kind, name), (st, items))
-                if not st.skipped:
-                    self.rs.setdefault((kind, name), (st, items))
+            if st.skipped:
+                continue
+            view = st.cut.rs if st.cut else st
+            for kind, name, items in view.aliases:
+                self.rs.setdefault((kind, name), (st, items))
+            if st.cut:
+                kept = {(k, nm): items for k, nm, items in view.aliases}
+                for kind, name, items in st.aliases:
+                    if kind == "cmnd" and (kind, name) in kept:
+                        changes = _compare_cmds(items, kept[(kind, name)])
+                        if changes:
+                            self.alias_cut[name] = changes
+                            self.alias_cut_def[name] = st
         self.findings: List[Finding] = []
         self._seen: set = set()
         self.literal_hosts: set = set()
@@ -752,18 +1003,24 @@ class _Analysis:
                 if key in self.rs:
                     if name in path:
                         continue
+                    if kind == "cmnd" and name in self.alias_cut:
+                        yield ("cut", name, s, path + (name,))
                     for found in self.walk(self.rs[key][1], kind, s, path + (name,)):
                         yield found
                 elif key in self.classic:
                     yield ("lost", name, s, path + (name,))
                 elif kind != "cmnd":
                     yield ("phantom", name, s, path + (name,))
+                else:
+                    yield ("undefined", name, s, path + (name,))
             elif kind == "host":
                 yield ("host", name, s, path)
+            elif kind == "cmnd" and not self.v["bracket_error"] and _bracket_arg(name):
+                yield ("bracket", name, s, path)
 
     def delta(self, what: str, name: str, s: int) -> int:
         """+1 if sudo-rs puts more into the list than classic sudo, -1 if less, 0 if same."""
-        if what in ("lost", "phantom"):
+        if what in ("lost", "phantom", "bracket"):
             return -s
         if what == "host" and self.hostname:
             mc = classic_host_match(name, self.hostname)
@@ -803,6 +1060,16 @@ class _Analysis:
             detail.append("No alias %s is defined. Classic sudo then compares it as a %s name; "
                           "sudo-rs reads every all-capitals word as an alias and skips it."
                           % (name, noun))
+        elif what == "bracket":
+            shown = _short(name, 60)
+            if s < 0:
+                title = ("the exclusion of '%s' no longer matches: sudo-rs reads [...] in "
+                         "arguments literally" % shown)
+            else:
+                title = "'%s' matches only a literal [...] argument under sudo-rs" % shown
+            detail.append("Classic sudo matches arguments with fnmatch(3), so [...] is a set of "
+                          "characters. sudo-rs 0.2.13-0.2.15 compares arguments as plain text; "
+                          "sudo-rs main rejects the line instead (PR #1731).")
         else:
             mc = classic_host_match(name, self.hostname or "")
             title = "host '%s' %s '%s' in classic sudo but %s in sudo-rs" % (
@@ -821,6 +1088,8 @@ class _Analysis:
                 self.skipped_statement(st)
             elif st.kind == "rule":
                 self.rule(st)
+                if st.cut:
+                    self.cut_rule(st)
             elif st.kind == "defaults" and st.scope:
                 self.defaults_scope(st)
             if st.kind == "alias" and not st.skipped:
@@ -831,7 +1100,11 @@ class _Analysis:
                                 self.literal_hosts.add(nm)
             for note in st.notes:
                 self.add("note", st, note, [])
-            if st.kind == "unparsed":
+            if st.fragment_of and not st.skipped and st.kind != "unparsed":
+                self.add("review", st, "sudo-rs reads this continuation line as a statement of "
+                         "its own", ["In classic sudo it belongs to the statement at %s."
+                                     % st.fragment_of])
+            if st.kind == "unparsed" and not st.fragment_of:
                 self.add("note", st, "sudo-rs-check could not read this line (%s); check it by "
                          "hand" % st.error, [])
         if self.literal_hosts and not self.hostname:
@@ -842,10 +1115,11 @@ class _Analysis:
         return self.findings
 
     def rule(self, st: Stmt) -> None:
-        for g in st.groups:
+        view = st.cut.rs if st.cut else st
+        for g in view.groups:
             for c in g.cmnds:
                 polarity = -1 if c.item.neg else 1
-                lists = [("user", st.users), ("host", g.hosts)]
+                lists = [("user", view.users), ("host", g.hosts)]
                 if c.runas_users:
                     lists.append(("runas", c.runas_users))
                 if c.runas_groups:
@@ -864,11 +1138,63 @@ class _Analysis:
                             title, detail = self.explain(kind, what, name, s, path)
                             self.add(effect, st, title, detail + [RESULT[effect]])
                 for what, name, s, path in self.walk([c.item], "cmnd"):
+                    if what == "undefined":
+                        self.add("note", st, "Cmnd_Alias %s is used here but never defined" % name,
+                                 ["Classic visudo warns about this; sudo-rs's visudo does not, "
+                                  "and sudo-rs skips the name without a word."])
+                        continue
+                    if what == "cut":
+                        self.cut_alias_use(st, name, s, path)
+                        continue
                     change = self.delta(what, name, s)
                     if change:
                         effect = "widens" if change > 0 else "narrows"
                         title, detail = self.explain("cmnd", what, name, s, path)
                         self.add(effect, st, title, detail + [RESULT[effect]])
+
+    @staticmethod
+    def _cut_effect(it: Item, change: str, kept_name: str, s: int,
+                    alias: str) -> Tuple[str, str]:
+        s2 = -s if it.neg else s
+        where = " in Cmnd_Alias %s" % alias if alias else ""
+        shown = _short(it.name, 60)
+        if change == "lost":
+            if s2 < 0:
+                return "widens", "the exclusion of '%s'%s is dropped by sudo-rs" % (shown, where)
+            return "narrows", "'%s'%s is dropped by sudo-rs: it is no longer granted" % (shown,
+                                                                                          where)
+        if change == "anyargs":
+            cmd = _split_ws(it.name)[0]
+            if s2 > 0:
+                return "widens", ("%s%s is allowed with any arguments under sudo-rs (written: "
+                                  "'%s')" % (cmd, where, shown))
+            return "narrows", ("the exclusion of %s%s covers every argument under sudo-rs "
+                               "(written: '%s')" % (cmd, where, shown))
+        return "review", "sudo-rs keeps only '%s' of '%s'%s" % (_short(kept_name, 50), shown,
+                                                               where)
+
+    def cut_rule(self, st: Stmt) -> None:
+        cut = st.cut
+        orig = [c.item for g in st.groups for c in g.cmnds]
+        kept = [c.item for g in cut.rs.groups for c in g.cmnds]
+        head = ("sudo-rs stops reading this statement at line %d (%s) and ignores the rest."
+                % (cut.line, cut.reason))
+        for it, change, kept_name in _compare_cmds(orig, kept):
+            effect, title = self._cut_effect(it, change, kept_name, 1, "")
+            self.add(effect, st, title, [head] + ([RESULT[effect]] if effect in RESULT else []))
+
+    def cut_alias_use(self, st: Stmt, name: str, s: int, path: Tuple[str, ...]) -> None:
+        def_st = self.alias_cut_def[name]
+        head = ("Cmnd_Alias %s (%s): sudo-rs stops reading it at line %d (%s) and ignores the "
+                "rest." % (name, def_st.where, def_st.cut.line, def_st.cut.reason))
+        for it, change, kept_name in self.alias_cut[name]:
+            effect, title = self._cut_effect(it, change, kept_name, s, name)
+            detail = [head]
+            if len(path) > 1:
+                detail.append("Reached through %s." % " -> ".join(path))
+            if effect in RESULT:
+                detail.append(RESULT[effect])
+            self.add(effect, st, title, detail)
 
     def defaults_scope(self, st: Stmt) -> None:
         kind = SCOPE_KIND[st.scope]
@@ -884,6 +1210,10 @@ class _Analysis:
                 self.add("review", st, title, detail)
 
     def skipped_statement(self, st: Stmt) -> None:
+        if st.line.last > st.line.first and not st.fragment_of:
+            self.add("note", st, "after the error sudo-rs resumes at the next physical line, so "
+                     "the rest of this continued statement may be read as new statements; "
+                     "check with sudo-rs's visudo -c", [])
         if st.kind == "rule":
             grants = sum(1 for g in st.groups for c in g.cmnds if not c.item.neg)
             denies = sum(1 for g in st.groups for c in g.cmnds if c.item.neg)
@@ -899,7 +1229,7 @@ class _Analysis:
             lost = []
             for s in st.settings:
                 p: List[str] = []
-                check_setting(s, p, [])
+                check_setting(s, p, [], self.v)
                 if not p and s.name not in IGNORED_SETTINGS:
                     lost.append(s.name)
             security = [x for x in lost if x in SECURITY_SETTINGS]
@@ -974,6 +1304,18 @@ def load_lines(path: str, follow: bool = True, notes: Optional[List[str]] = None
 _VISUDO_RE = re.compile(r"(?P<path>[^\s:][^:]*):(?P<line>\d+):(?P<col>\d+):\s*(?P<msg>.+)$")
 _NONFATAL_RE = re.compile(r"ignored|undefined alias|recursive alias|multiple occurrences|unused"
                           r"|warning", re.IGNORECASE)
+_GARBAGE_RE = re.compile(r"garbage at end of line", re.IGNORECASE)
+_KEPT_RE = re.compile(r"garbage at end of line|missing line terminator", re.IGNORECASE)
+
+
+def visudo_garbage(text: str) -> List[Tuple[str, int, int]]:
+    """The 'garbage at end of line' errors in visudo -c output: (path, line, column)."""
+    out = []
+    for raw in text.splitlines():
+        m = _VISUDO_RE.search(raw.strip())
+        if m and _GARBAGE_RE.search(m.group("msg")):
+            out.append((m.group("path").strip(), int(m.group("line")), int(m.group("col"))))
+    return out
 
 
 def apply_visudo_errors(stmts: List[Stmt], text: str) -> List[str]:
@@ -986,16 +1328,15 @@ def apply_visudo_errors(stmts: List[Stmt], text: str) -> List[str]:
         if not m:
             continue
         msg = m.group("msg").strip()
-        if _NONFATAL_RE.search(msg):
+        if _KEPT_RE.search(msg) or _NONFATAL_RE.search(msg):
             continue
         path, num = m.group("path").strip(), int(m.group("line"))
         target = None
         for st in stmts:
-            same = (os.path.normpath(st.line.path) == os.path.normpath(path)
-                    or os.path.basename(st.line.path) == os.path.basename(path))
-            if same and st.line.first <= num <= st.line.last:
-                target = st
-                break
+            if _same_path(st.line.path, path) and st.line.first <= num <= st.line.last:
+                if target is None or (st.line.last - st.line.first
+                                      < target.line.last - target.line.first):
+                    target = st
         if target is None:
             unmatched.append(raw.strip())
         elif msg not in target.problems:
@@ -1004,32 +1345,37 @@ def apply_visudo_errors(stmts: List[Stmt], text: str) -> List[str]:
 
 
 def analyze(lines: List[Line], files: int = 1, hostname: Optional[str] = None,
-            visudo_text: Optional[str] = None, load_notes: Optional[List[str]] = None) -> Report:
-    stmts = [parse_statement(ln) for ln in lines]
-    for st in stmts:
-        check_statement(st)
+            visudo_text: Optional[str] = None, load_notes: Optional[List[str]] = None,
+            sudo_rs: Optional[str] = None) -> Report:
+    version = resolve_version(sudo_rs)
+    v = VERSIONS[version]
+    garbage = visudo_garbage(visudo_text) if visudo_text is not None else None
+    stmts: List[Stmt] = []
+    for ln in lines:
+        stmts.extend(expand(ln, v, garbage))
     unmatched: List[str] = []
     if visudo_text is not None:
         unmatched = apply_visudo_errors(stmts, visudo_text)
-    findings = _Analysis(stmts, hostname).run()
+    findings = _Analysis(stmts, hostname, v).run()
     return Report(stmts, findings, files, hostname, visudo_text is not None,
-                  list(load_notes or []), unmatched)
+                  list(load_notes or []), unmatched, version)
 
 
 def check_text(text: str, path: str = "sudoers", hostname: Optional[str] = None,
-               visudo_text: Optional[str] = None) -> Report:
-    return analyze(logical_lines(path, text), 1, hostname, visudo_text)
+               visudo_text: Optional[str] = None, sudo_rs: Optional[str] = None) -> Report:
+    return analyze(logical_lines(path, text), 1, hostname, visudo_text, None, sudo_rs)
 
 
 def check_paths(paths: List[str], hostname: Optional[str] = None,
-                visudo_text: Optional[str] = None, follow: bool = True) -> Report:
+                visudo_text: Optional[str] = None, follow: bool = True,
+                sudo_rs: Optional[str] = None) -> Report:
     notes: List[str] = []
     lines: List[Line] = []
     seen: set = set()
     for p in paths:
         lines.extend(load_lines(p, follow, notes, 0, seen))
     files = len({ln.path for ln in lines}) or len(paths)
-    return analyze(lines, files, hostname, visudo_text, notes)
+    return analyze(lines, files, hostname, visudo_text, notes, sudo_rs)
 
 
 # --------------------------------------------------------------------------- output
@@ -1037,10 +1383,15 @@ def check_paths(paths: List[str], hostname: Optional[str] = None,
 
 def render_text(report: Report) -> str:
     out = []
-    source = "verdicts from visudo -c" if report.visudo else "model of %s" % MODEL
+    label = VERSIONS[report.version]["label"]
+    source = ("verdicts from visudo -c, consequences for %s" % label if report.visudo
+              else "model of %s" % label)
     out.append("sudo-rs-check %s (%s)" % (__version__, source))
-    out.append("%d file(s), %d statement(s), %d skipped by sudo-rs"
-               % (report.files, len(report.statements), len(report.skipped)))
+    count = ("%d file(s), %d statement(s), %d skipped by sudo-rs"
+             % (report.files, len(report.statements), len(report.skipped)))
+    if report.truncated:
+        count += ", %d read only in part" % len(report.truncated)
+    out.append(count)
     for note in report.load_notes:
         out.append("  " + note)
     out.append("")
@@ -1050,6 +1401,13 @@ def render_text(report: Report) -> str:
             out.append("  %s  %s" % (st.where, _short(st.line.text)))
             for prob in st.problems:
                 out.append("      " + prob)
+        out.append("")
+    if report.truncated:
+        out.append("Read only in part by sudo-rs")
+        for st in report.truncated:
+            out.append("  %s  %s" % (st.where, _short(st.line.text)))
+            out.append("      stops at line %d: %s" % (st.cut.line, st.cut.reason))
+            out.append("      kept: %s" % _short(st.cut.kept))
         out.append("")
     if report.findings:
         out.append("What that changes")
@@ -1070,12 +1428,16 @@ def render_text(report: Report) -> str:
 
 def to_json(report: Report) -> dict:
     return {
-        "tool": "sudo-rs-check", "version": __version__, "model": MODEL,
+        "tool": "sudo-rs-check", "version": __version__, "sudo_rs": report.version,
+        "model": VERSIONS[report.version]["label"],
         "verdicts": "visudo" if report.visudo else "model",
         "hostname": report.hostname, "files": report.files,
         "statements": len(report.statements),
         "skipped": [{"where": st.where, "statement": st.line.text, "kind": st.kind,
                      "problems": st.problems} for st in report.skipped],
+        "truncated": [{"where": st.where, "statement": st.line.text, "kept": st.cut.kept,
+                       "reason": st.cut.reason, "line": st.cut.line}
+                      for st in report.truncated],
         "findings": [{"effect": f.effect, "where": f.where, "title": f.title,
                       "statement": f.statement, "detail": f.detail} for f in report.findings],
         "load_notes": report.load_notes, "unmatched_visudo_errors": report.unmatched,
@@ -1087,8 +1449,13 @@ def to_json(report: Report) -> dict:
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         prog="sudo-rs-check",
-        description="Find sudoers lines that sudo-rs skips and the rules whose meaning changes.")
+        description="Find sudoers lines that sudo-rs skips or reads only in part, and the rules "
+                    "whose meaning changes.")
     ap.add_argument("paths", nargs="+", help="sudoers file(s), e.g. /etc/sudoers")
+    ap.add_argument("--sudo-rs", metavar="VERSION", default=DEFAULT_VERSION,
+                    choices=list(VERSIONS) + list(VERSION_NAMES),
+                    help="sudo-rs version to model: 0.2.13 (Ubuntu 26.04, default), "
+                         "0.2.14 (Ubuntu 26.10), 0.2.15, main; or 26.04 / 26.10")
     ap.add_argument("--hostname", help="this machine's gethostname() value, to check host matching")
     ap.add_argument("--visudo-errors", metavar="FILE",
                     help="output of sudo-rs's `visudo -c` (use the real parser's verdicts)")
@@ -1101,7 +1468,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         with open(args.visudo_errors, encoding="utf-8", errors="replace") as fh:
             visudo_text = fh.read()
     try:
-        report = check_paths(args.paths, args.hostname, visudo_text, not args.no_includes)
+        report = check_paths(args.paths, args.hostname, visudo_text, not args.no_includes,
+                             args.sudo_rs)
     except OSError as exc:
         print("sudo-rs-check: %s" % exc, file=sys.stderr)
         return 3
