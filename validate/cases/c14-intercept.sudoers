@@ -1,0 +1,1 @@
+alice ALL = (root) INTERCEPT: /bin/sh

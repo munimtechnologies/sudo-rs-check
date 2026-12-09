@@ -20,6 +20,10 @@ def effects(report):
     return [(f.effect, f.where) for f in report.findings if f.effect != "note"]
 
 
+def titles(report):
+    return [f.title for f in report.findings]
+
+
 def check(text, **kw):
     return m.check_text(text, path="s", **kw)
 
@@ -70,6 +74,16 @@ class ParseTests(unittest.TestCase):
         self.assertEqual([(s.name, s.neg, s.op) for s in st.settings],
                          [("lecture", True, ""), ("env_keep", False, "+=")])
 
+    def test_defaults_name_offsets(self):
+        text = 'Defaults:%ops  use_pty, ! requiretty,logfile = "/var/log/x", noexec'
+        st = m.parse_statement(m.Line("s", 1, 1, text))
+        self.assertEqual([s.name for s in st.settings],
+                         ["use_pty", "requiretty", "logfile", "noexec"])
+        for s in st.settings:
+            self.assertEqual(text[s.after - len(s.name):s.after], s.name)
+        self.assertTrue(st.settings[1].neg)
+        self.assertEqual(st.settings[2].op, "=")
+
 
 class ModelTests(unittest.TestCase):
     def skipped(self, text, **kw):
@@ -104,7 +118,19 @@ class ModelTests(unittest.TestCase):
         cmd = "/usr/bin/systemctl restart app[12]"
         for version in ("0.2.13", "0.2.14", "0.2.15"):
             self.assertIsNone(m.check_cmnd(cmd, m.VERSIONS[version]), version)
-        self.assertIn("glob", m.check_cmnd(cmd, m.VERSIONS["main"]))
+        self.assertIn("glob", m.check_cmnd(cmd, m.VERSIONS["0.2.16"]))
+
+    def test_version_names(self):
+        self.assertEqual(m.resolve_version("main"), "0.2.16")
+        self.assertEqual(m.resolve_version("latest"), "0.2.16")
+        self.assertEqual(m.resolve_version("26.04"), "0.2.13")
+        self.assertEqual(check("alice ALL = ALL\n", sudo_rs="main").version, "0.2.16")
+
+    def test_digest_rule_is_skipped_not_misread(self):
+        rep = check("alice ALL = (root) sha256:e3b0c44298fc1c14 /usr/bin/ls\n"
+                    "bob ALL = /usr/bin/id, sha512:abcd /usr/bin/ls\n")
+        self.assertEqual([st.where for st in rep.skipped], ["s:1", "s:2"])
+        self.assertTrue(all("digests" in st.problems[0] for st in rep.skipped))
 
     def test_tags_and_options(self):
         self.assertEqual(self.skipped("alice ALL = INTERCEPT: /bin/sh\n"), ["s:1"])
@@ -112,7 +138,7 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(self.skipped("alice ALL = CWD=/tmp NOEXEC: /usr/bin/less\n"), [])
         rep = check("alice ALL = LOG_INPUT: /bin/sh\n")
         self.assertEqual(rep.skipped, [])
-        self.assertIn("tag LOG_INPUT is ignored by sudo-rs", [f.title for f in rep.findings])
+        self.assertIn("tag LOG_INPUT is ignored by sudo-rs", titles(rep))
 
     def test_defaults(self):
         self.assertEqual(self.skipped("Defaults requiretty\n"), ["s:1"])
@@ -127,13 +153,38 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(self.skipped("Defaults runcwd=/srv\n", sudo_rs="26.04"), ["s:1"])
         self.assertEqual(self.skipped("Defaults runcwd=/srv\n", sudo_rs="26.10"), [])
 
+    def test_unknown_setting_drops_line_before_0216(self):
+        # sudo-rs issue #1711: up to 0.2.15 one unknown name drops the whole Defaults line.
+        text = "Defaults use_pty, requiretty, noexec\n"
+        for version in ("0.2.13", "0.2.14", "0.2.15"):
+            rep = check(text, sudo_rs=version)
+            self.assertEqual([st.where for st in rep.skipped], ["s:1"], version)
+            self.assertEqual(effects(rep), [("review", "s:1")], version)
+            self.assertIn("Defaults line skipped; use_pty, noexec are lost with it", titles(rep))
+
+    def test_unknown_setting_is_a_warning_in_0216(self):
+        rep = check("Defaults use_pty, requiretty, noexec\n", sudo_rs="0.2.16")
+        self.assertEqual(rep.skipped, [])
+        self.assertEqual(rep.truncated, [])
+        self.assertEqual(effects(rep), [])
+        self.assertEqual(rep.exit_code, 0)
+        self.assertIn("unknown setting 'requiretty' is ignored by sudo-rs (a warning since 0.2.16)",
+                      titles(rep))
+        rep = check("Defaults !requiretty, noexec\n", sudo_rs="0.2.16")
+        self.assertEqual((rep.skipped, rep.truncated), ([], []))
+
+    def test_invalid_value_still_drops_line_in_0216(self):
+        rep = check("Defaults requiretty, noexec, passwd_tries=lots\n", sudo_rs="0.2.16")
+        self.assertEqual([st.where for st in rep.skipped], ["s:1"])
+        self.assertIn("'lots' is not a valid value for passwd_tries", rep.skipped[0].problems)
+
     def test_list_limit(self):
         users = ", ".join("u%d" % i for i in range(130))
         rep = check("User_Alias BIG = %s\nALL, !BIG ALL = ALL\n" % users)
         self.assertEqual([st.where for st in rep.skipped], ["s:1"])
         self.assertIn("too many items", rep.skipped[0].problems[0])
         self.assertEqual(effects(rep), [("widens", "s:2")])
-        rep = check("User_Alias BIG = %s\nALL, !BIG ALL = ALL\n" % users, sudo_rs="main")
+        rep = check("User_Alias BIG = %s\nALL, !BIG ALL = ALL\n" % users, sudo_rs="0.2.16")
         self.assertEqual(rep.skipped, [])
         self.assertEqual(effects(rep), [])
 
@@ -189,14 +240,13 @@ class ConsequenceTests(unittest.TestCase):
     def test_undefined_cmnd_alias_note(self):
         rep = check("alice ALL = ALL, !NOPE\n")
         self.assertEqual(effects(rep), [])
-        self.assertIn("Cmnd_Alias NOPE is used here but never defined",
-                      [f.title for f in rep.findings])
+        self.assertIn("Cmnd_Alias NOPE is used here but never defined", titles(rep))
 
     def test_bracket_exclusion_widens(self):
         text = "alice ALL = ALL, !/usr/bin/passwd [r]oot\n"
         self.assertEqual(effects(check(text)), [("widens", "s:1")])
         self.assertEqual(effects(check(text, sudo_rs="0.2.15")), [("widens", "s:1")])
-        rep = check(text, sudo_rs="main")
+        rep = check(text, sudo_rs="0.2.16")
         self.assertEqual([st.where for st in rep.skipped], ["s:1"])
         self.assertEqual(effects(rep), [("review", "s:1")])
 
@@ -242,6 +292,15 @@ class ConsequenceTests(unittest.TestCase):
         self.assertEqual(effects(rep), [("widens", "s:2")])
         self.assertEqual(rep.skipped[0].problems, ["some future parse error"])
 
+    def test_visudo_unknown_setting_by_version(self):
+        text = "Defaults use_pty, requiretty, noexec\n"
+        errors = "s:1:19: unknown setting: 'requiretty'\n"
+        rep = check(text, visudo_text=errors)
+        self.assertEqual([st.where for st in rep.skipped], ["s:1"])
+        rep = check(text, visudo_text=errors, sudo_rs="0.2.16")
+        self.assertEqual(rep.skipped, [])
+        self.assertEqual(rep.unmatched, [])
+
 
 class PartialReadTests(unittest.TestCase):
     """sudo-rs keeps what it parsed before 'garbage at end of line' (issues #1618, #1619)."""
@@ -261,7 +320,7 @@ class PartialReadTests(unittest.TestCase):
         self.assertEqual(rep.exit_code, 2)
 
     def test_continuation_is_fine_from_0214(self):
-        for version in ("0.2.14", "0.2.15", "main"):
+        for version in ("0.2.14", "0.2.15", "0.2.16", "main"):
             rep = check(self.ISSUE_1619, sudo_rs=version)
             self.assertEqual(rep.truncated, [], version)
             self.assertEqual(effects(rep), [], version)
@@ -307,9 +366,8 @@ class PartialReadTests(unittest.TestCase):
         rep = check("Cmnd_Alias SAFE = /usr/bin/systemctl \\\n    status nginx, /usr/bin/less\n"
                     "ops ALL = ALL, !SAFE\n")
         self.assertEqual(effects(rep), [("widens", "s:3"), ("narrows", "s:3")])
-        titles = [f.title for f in rep.findings]
         self.assertIn("the exclusion of '/usr/bin/less' in Cmnd_Alias SAFE is dropped by sudo-rs",
-                      titles)
+                      titles(rep))
 
     def test_visudo_garbage_keeps_prefix(self):
         rep = check(self.ISSUE_1619, sudo_rs="0.2.14", visudo_text="s:2:4: garbage at end of line\n")
@@ -326,6 +384,41 @@ class PartialReadTests(unittest.TestCase):
         self.assertEqual([st.where for st in rep.truncated], ["stdin:1"])
         self.assertEqual([st.where for st in rep.skipped], ["stdin:3"])
         self.assertEqual(effects(rep), [("widens", "stdin:1")])
+
+    # sudo-rs 0.2.16 reads an unknown setting's name but not its value (issue #1711 fix).
+    LOGFILE = 'Defaults use_pty, logfile="/var/log/sudo.log", noexec\n'
+
+    def test_unknown_setting_with_value_cuts_defaults_in_0216(self):
+        rep = check(self.LOGFILE, sudo_rs="0.2.16")
+        self.assertEqual(rep.skipped, [])
+        self.assertEqual([st.where for st in rep.truncated], ["s:1"])
+        cut = rep.truncated[0].cut
+        self.assertEqual(cut.kept, "Defaults use_pty, logfile")
+        self.assertEqual(cut.reason, m.CUT_UNKNOWN)
+        self.assertEqual(cut.line, 1)
+        self.assertEqual(effects(rep), [("review", "s:1")])
+        self.assertIn("Defaults line read only in part; noexec is lost", titles(rep))
+        self.assertEqual(rep.exit_code, 1)
+        old = check(self.LOGFILE)
+        self.assertEqual([st.where for st in old.skipped], ["s:1"])
+        self.assertIn("Defaults line skipped; use_pty, noexec are lost with it", titles(old))
+
+    def test_unknown_setting_with_value_last_loses_nothing(self):
+        rep = check("Defaults:%contractors timestamp_timeout=0, logfile=/var/log/c.log\n",
+                    sudo_rs="0.2.16")
+        self.assertEqual(rep.skipped, [])
+        self.assertEqual([st.where for st in rep.truncated], ["s:1"])
+        self.assertEqual(rep.truncated[0].cut.kept,
+                         "Defaults:%contractors timestamp_timeout=0, logfile")
+        self.assertEqual(effects(rep), [])
+
+    def test_unknown_setting_cut_on_continued_line(self):
+        text = "Defaults use_pty, logfile=/var/log/sudo.log, \\\n    noexec\n"
+        rep = check(text, sudo_rs="0.2.16")
+        self.assertEqual([st.where for st in rep.truncated], ["s:1"])
+        self.assertEqual([st.where for st in rep.skipped], ["s:2"])
+        self.assertEqual(rep.skipped[0].fragment_of, "s:1")
+        self.assertIn("Defaults line read only in part; noexec is lost", titles(rep))
 
 
 class ExampleTests(unittest.TestCase):
@@ -392,7 +485,7 @@ class ExampleTests(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write("deploy ALL = (root) /usr/bin/systemctl\trestart myapp\n")
             for args, want in (([], 2), (["--sudo-rs", "26.10"], 2),
-                               (["--sudo-rs", "0.2.15"], 0)):
+                               (["--sudo-rs", "0.2.15"], 0), (["--sudo-rs", "main"], 0)):
                 buf = io.StringIO()
                 with redirect_stdout(buf):
                     code = m.main([path, "--json"] + args)

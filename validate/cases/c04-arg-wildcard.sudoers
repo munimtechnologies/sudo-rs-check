@@ -1,0 +1,2 @@
+alice ALL = (root) ALL
+alice ALL = !/usr/bin/systemctl stop fw*

@@ -13,7 +13,10 @@ the original sudo, in three ways that matter:
 2. When a statement parses but text is left over on the line, sudo-rs reports "garbage at end of
    line" and KEEPS the part it read. In sudo-rs 0.2.13 (Ubuntu 26.04) a line continuation inside
    command arguments, and in 0.2.13-0.2.14 a tab between arguments, ends the command early, so
-   ``/usr/bin/systemctl restart app`` is kept as ``/usr/bin/systemctl`` with any arguments.
+   ``/usr/bin/systemctl restart app`` is kept as ``/usr/bin/systemctl`` with any arguments. In
+   sudo-rs 0.2.16 an unknown Defaults setting no longer drops its whole line, but if it is
+   written with a value (``logfile=...``) the parser stops there and the settings after it on
+   the line are lost.
 3. Some names and patterns match differently (host names, all-capitals words, [...] in
    command arguments).
 
@@ -34,10 +37,11 @@ import sys
 from dataclasses import dataclass, field
 from typing import Dict, Iterator, List, Optional, Tuple
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 MODEL_SOURCES = ("sudo-rs src/sudoers (tokens.rs, ast.rs, basic_parser.rs, mod.rs), "
-                 "src/defaults/mod.rs at v0.2.13, v0.2.15 and main (read 2026-11-29 and "
-                 "2026-12-02); issues #1571, #1618, #1619, #1669, #1695; PRs #1715, #1731")
+                 "src/defaults/mod.rs at v0.2.13, v0.2.15, main of 2026-12-02 and v0.2.16 "
+                 "(read 2026-11-29 to 2026-12-09); issues #1571, #1618, #1619, #1669, #1695, "
+                 "#1709, #1711; PRs #1715, #1731")
 
 ALIAS_KINDS = {"User_Alias": "user", "Runas_Alias": "runas", "Host_Alias": "host",
                "Cmnd_Alias": "cmnd", "Cmd_Alias": "cmnd"}
@@ -54,29 +58,33 @@ DIGEST_RE = re.compile(r"^sha(224|256|384|512):", re.IGNORECASE)
 INCLUDE_RE = re.compile(r"^[@#](include|includedir)\s+(.+)$")
 OPTION_RE = re.compile(r'([A-Z_]+)=("(?:[^"\\]|\\.)*"|\S+)\s*')
 TAG_RE = re.compile(r"([A-Z_]+):\s*")
+SETTING_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*(\+=|-=|=)?\s*(.*)$", re.S)
 RESERVED = {"ALL", "CHROOT", "CWD", "NOTAFTER", "NOTBEFORE", "ROLE", "TIMEOUT", "TYPE"}
 LIST_LIMIT = 127
 TOKEN_LIMIT = 255
 COMMAND_LIMIT = 1024
 
 # What differs between the sudo-rs versions people run. Ubuntu 26.04 LTS ships 0.2.13 and
-# Ubuntu 26.10 ships 0.2.14 (Launchpad, 2026-12-02).
+# Ubuntu 26.10 ships 0.2.14; their security updates of 2026-12-08 (0.2.13-0ubuntu1.3,
+# 0.2.14-1ubuntu4.2) do not change sudoers parsing (Launchpad changelogs, read 2026-12-09).
 VERSIONS = {
     "0.2.13": {"label": "sudo-rs 0.2.13, as in Ubuntu 26.04 LTS", "reserved": {"ALL"},
                "missing": {"runcwd", "log_allowed", "timestamp_type"}, "tab_args": False,
-               "continuation_args": False, "bracket_error": False, "alias_limit": LIST_LIMIT},
+               "continuation_args": False, "bracket_error": False, "alias_limit": LIST_LIMIT,
+               "defaults_recover": False},
     "0.2.14": {"label": "sudo-rs 0.2.14, as in Ubuntu 26.10", "reserved": RESERVED,
                "missing": {"log_allowed", "timestamp_type"}, "tab_args": False,
-               "continuation_args": True, "bracket_error": False, "alias_limit": LIST_LIMIT},
+               "continuation_args": True, "bracket_error": False, "alias_limit": LIST_LIMIT,
+               "defaults_recover": False},
     "0.2.15": {"label": "sudo-rs 0.2.15", "reserved": RESERVED, "missing": set(),
                "tab_args": True, "continuation_args": True, "bracket_error": False,
-               "alias_limit": LIST_LIMIT},
-    "main": {"label": "sudo-rs main of 2026-12-02 (unreleased)", "reserved": RESERVED,
-             "missing": set(), "tab_args": True, "continuation_args": True,
-             "bracket_error": True, "alias_limit": 10000},
+               "alias_limit": LIST_LIMIT, "defaults_recover": False},
+    "0.2.16": {"label": "sudo-rs 0.2.16 (released 2026-12-07)", "reserved": RESERVED,
+               "missing": set(), "tab_args": True, "continuation_args": True,
+               "bracket_error": True, "alias_limit": 10000, "defaults_recover": True},
 }
 VERSION_NAMES = {"26.04": "0.2.13", "ubuntu-26.04": "0.2.13", "26.10": "0.2.14",
-                 "ubuntu-26.10": "0.2.14"}
+                 "ubuntu-26.10": "0.2.14", "main": "0.2.16", "latest": "0.2.16"}
 DEFAULT_VERSION = "0.2.13"
 
 # Command tags (src/sudoers/ast.rs, MetaOrTag::parse).
@@ -95,7 +103,10 @@ OPTIONS_FATAL = {
 }
 OPTION_NAMES = OPTIONS_OK | set(OPTIONS_FATAL)
 
-# Defaults settings (src/defaults/mod.rs). Anything else is "unknown setting", a hard error.
+# Defaults settings (src/defaults/mod.rs, the same 35 names at v0.2.15 and v0.2.16). Up to 0.2.15
+# any other name is "unknown setting", a hard error that drops the whole Defaults line. From
+# 0.2.16 (#1711) it is a warning, and parsing goes on after the name (src/sudoers/ast.rs,
+# SettingsModifier::parse, the `unknown` closure).
 FLAGS = {"always_query_group_plugin", "always_set_home", "env_reset", "fqdn", "ignore_dot",
          "mail_badpass", "match_group_by_gid", "use_pty", "visiblepw", "pwfeedback", "rootpw",
          "targetpw", "noexec", "noninteractive_auth", "log_allowed", "log_denied", "insults",
@@ -122,6 +133,7 @@ RESULT = {"widens": "Result: sudo-rs can allow what classic sudo denies here.",
 
 CUT_TAB = "a tab inside command arguments"
 CUT_CONTINUATION = "a line continuation inside command arguments"
+CUT_UNKNOWN = "a value after an unknown Defaults setting"
 CUT_VISUDO = "visudo -c: garbage at end of line"
 
 
@@ -181,6 +193,7 @@ class Setting:
     name: str
     op: str
     value: str
+    after: int = -1    # offset in the line text just after the setting's name
 
 
 @dataclass
@@ -517,6 +530,8 @@ def split_groups(rhs: str) -> List[str]:
         m = re.search(r"([A-Z_]+)\s*$", rhs[start:i])
         if m and m.group(1) in ALL_TAGS:
             continue
+        if re.search(r"(?:^|[\s,)])sha(?:224|256|384|512)$", rhs[start:i], re.IGNORECASE):
+            continue           # a command digest, sha256:<hex> /path
         parts.append(rhs[start:i])
         start = i + 1
     parts.append(rhs[start:])
@@ -556,24 +571,33 @@ def _parse_alias(st: Stmt, word: str, rest: str) -> None:
 
 def _parse_defaults(st: Stmt, text: str) -> None:
     st.kind = "defaults"
+    text = text.rstrip()
     rest = text[len("Defaults"):]
     if rest[:1] in SCOPE_KIND:
         st.scope = rest[:1]
         scope_text, rest = take_list(rest[1:])
         st.scope_items = parse_items(scope_text)
+    base = len(text) - len(rest)       # rest is a suffix of text
+    start = 0
     for raw in split_top(rest, ","):
-        s = raw.strip()
+        part_at = base + start
+        start += len(raw) + 1
+        s = raw.lstrip()
+        at = part_at + len(raw) - len(s)
+        s = s.rstrip()
         if not s:
             continue
         bangs = 0
         while s.startswith("!"):
             bangs += 1
-            s = s[1:].lstrip()
-        m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*(\+=|-=|=)?\s*(.*)$", s, re.S)
+            t = s[1:].lstrip()
+            at += len(s) - len(t)
+            s = t
+        m = SETTING_RE.match(s)
         if not m:
             raise ValueError("cannot read setting %r" % raw.strip())
         st.settings.append(Setting(raw.strip(), bangs % 2 == 1, m.group(1), m.group(2) or "",
-                                   m.group(3).strip()))
+                                   m.group(3).strip(), at + m.end(1)))
 
 
 def parse_statement(line: Line) -> Stmt:
@@ -688,7 +712,7 @@ def check_cmnd(name: str, v: Optional[dict] = None) -> Optional[str]:
     if args and args[-1] in ('""', "*"):
         args = args[:-1]
     # sudo-rs up to 0.2.15 rejects * and ? in arguments; [ is accepted and compared literally.
-    # sudo-rs main (PR #1731, 2026-11-16) rejects [ as well.
+    # sudo-rs 0.2.16 (PR #1731, issue #1709) rejects [ as well.
     chars = "*?[" if v["bracket_error"] else "*?"
     for arg in args:
         if _has_glob(arg, chars):
@@ -712,11 +736,16 @@ def _check_list(items: List[Item], kind: str, problems: List[str], v: Optional[d
             problems.append(msg)
 
 
+def unknown_setting(s: Setting, v: Optional[dict] = None) -> bool:
+    v = _v(v)
+    return s.name not in KNOWN_SETTINGS or s.name in v["missing"]
+
+
 def check_setting(s: Setting, problems: List[str], notes: List[str],
                   v: Optional[dict] = None) -> None:
     v = _v(v)
     name = s.name
-    if name not in KNOWN_SETTINGS or name in v["missing"]:
+    if unknown_setting(s, v):
         problems.append("unknown setting: '%s'" % name)
         return
     if name in IGNORED_SETTINGS:
@@ -767,6 +796,12 @@ def check_statement(st: Stmt, v: Optional[dict] = None) -> None:
         if st.scope:
             _check_list(st.scope_items, SCOPE_KIND[st.scope], p, v)
         for s in st.settings:
+            if v["defaults_recover"] and unknown_setting(s, v):
+                n.append("unknown setting '%s' is ignored by sudo-rs (a warning since 0.2.16)"
+                         % s.name)
+                if s.op or s.value:
+                    break          # sudo-rs stops reading the line here (see find_cut)
+                continue
             check_setting(s, p, n, v)
     elif st.kind == "rule":
         _check_list(st.users, "user", p, v)
@@ -824,13 +859,30 @@ def _in_command(prefix: str) -> bool:
     return bool(_CMD_START.match(item))
 
 
+def _defaults_cut(st: Stmt, v: dict) -> Optional[Tuple[int, str]]:
+    """sudo-rs 0.2.16 reads an unknown setting's name and goes on (#1711), but not its value: an
+    '=value' after it is left unread, the Defaults list ends there, and the rest of the line is
+    "garbage at end of line" (ast.rs SettingsModifier::parse; basic_parser.rs parse_lines)."""
+    if not v["defaults_recover"]:
+        return None
+    for s in st.settings:
+        if unknown_setting(s, v) and (s.op or s.value):
+            if 0 < s.after < len(st.line.text):
+                return s.after, CUT_UNKNOWN
+            return None
+    return None
+
+
 def find_cut(st: Stmt, v: Optional[dict] = None) -> Optional[Tuple[int, str]]:
     """Where the modelled sudo-rs stops reading a statement and reports garbage at end of line.
 
     sudo-rs keeps a statement that parsed and reports any text left on the line as "garbage at
     end of line" (basic_parser.rs parse_lines; issue #1618). Its command token ends at a tab
-    before 0.2.15 (#1669) and at a line continuation before 0.2.14 (#1571, #1619)."""
+    before 0.2.15 (#1669) and at a line continuation before 0.2.14 (#1571, #1619). In 0.2.16 a
+    Defaults list ends at the value of an unknown setting (#1711)."""
     v = _v(v)
+    if st.kind == "defaults":
+        return _defaults_cut(st, v)
     if st.kind == "rule":
         pass
     elif st.kind == "alias" and st.line.text.split(None, 1)[0] in ("Cmnd_Alias", "Cmd_Alias"):
@@ -1069,7 +1121,7 @@ class _Analysis:
                 title = "'%s' matches only a literal [...] argument under sudo-rs" % shown
             detail.append("Classic sudo matches arguments with fnmatch(3), so [...] is a set of "
                           "characters. sudo-rs 0.2.13-0.2.15 compares arguments as plain text; "
-                          "sudo-rs main rejects the line instead (PR #1731).")
+                          "sudo-rs 0.2.16 rejects the line instead (PR #1731).")
         else:
             mc = classic_host_match(name, self.hostname or "")
             title = "host '%s' %s '%s' in classic sudo but %s in sudo-rs" % (
@@ -1090,8 +1142,11 @@ class _Analysis:
                 self.rule(st)
                 if st.cut:
                     self.cut_rule(st)
-            elif st.kind == "defaults" and st.scope:
-                self.defaults_scope(st)
+            elif st.kind == "defaults":
+                if st.scope:
+                    self.defaults_scope(st)
+                if st.cut:
+                    self.cut_defaults(st)
             if st.kind == "alias" and not st.skipped:
                 for kind, _name, items in st.aliases:
                     if kind == "host":
@@ -1195,6 +1250,23 @@ class _Analysis:
             if effect in RESULT:
                 detail.append(RESULT[effect])
             self.add(effect, st, title, detail)
+
+    def cut_defaults(self, st: Stmt) -> None:
+        cut = st.cut
+        kept = len(cut.rs.settings)
+        lost = [s.name for s in st.settings[kept:]
+                if not unknown_setting(s, self.v) and s.name not in IGNORED_SETTINGS]
+        if not lost:
+            return
+        head = ("sudo-rs stops reading this line at line %d (%s) and ignores the rest."
+                % (cut.line, cut.reason))
+        security = [x for x in lost if x in SECURITY_SETTINGS]
+        if security:
+            self.add("review", st, "Defaults line read only in part; %s %s lost"
+                     % (", ".join(security), "is" if len(security) == 1 else "are"), [head])
+        else:
+            self.add("note", st, "Defaults line read only in part; %s lost" % ", ".join(lost),
+                     [head])
 
     def defaults_scope(self, st: Stmt) -> None:
         kind = SCOPE_KIND[st.scope]
@@ -1306,6 +1378,7 @@ _NONFATAL_RE = re.compile(r"ignored|undefined alias|recursive alias|multiple occ
                           r"|warning", re.IGNORECASE)
 _GARBAGE_RE = re.compile(r"garbage at end of line", re.IGNORECASE)
 _KEPT_RE = re.compile(r"garbage at end of line|missing line terminator", re.IGNORECASE)
+_UNKNOWN_SETTING_RE = re.compile(r"unknown setting", re.IGNORECASE)
 
 
 def visudo_garbage(text: str) -> List[Tuple[str, int, int]]:
@@ -1318,8 +1391,11 @@ def visudo_garbage(text: str) -> List[Tuple[str, int, int]]:
     return out
 
 
-def apply_visudo_errors(stmts: List[Stmt], text: str) -> List[str]:
-    """Replace the model's verdicts with the errors sudo-rs's visudo -c printed."""
+def apply_visudo_errors(stmts: List[Stmt], text: str, recover: bool = False) -> List[str]:
+    """Replace the model's verdicts with the errors sudo-rs's visudo -c printed.
+
+    With recover=True (sudo-rs 0.2.16 and later) an "unknown setting" message is a warning: the
+    Defaults line is kept."""
     for st in stmts:
         st.problems = []
     unmatched = []
@@ -1329,6 +1405,8 @@ def apply_visudo_errors(stmts: List[Stmt], text: str) -> List[str]:
             continue
         msg = m.group("msg").strip()
         if _KEPT_RE.search(msg) or _NONFATAL_RE.search(msg):
+            continue
+        if recover and _UNKNOWN_SETTING_RE.search(msg):
             continue
         path, num = m.group("path").strip(), int(m.group("line"))
         target = None
@@ -1355,7 +1433,7 @@ def analyze(lines: List[Line], files: int = 1, hostname: Optional[str] = None,
         stmts.extend(expand(ln, v, garbage))
     unmatched: List[str] = []
     if visudo_text is not None:
-        unmatched = apply_visudo_errors(stmts, visudo_text)
+        unmatched = apply_visudo_errors(stmts, visudo_text, v["defaults_recover"])
     findings = _Analysis(stmts, hostname, v).run()
     return Report(stmts, findings, files, hostname, visudo_text is not None,
                   list(load_notes or []), unmatched, version)
@@ -1455,7 +1533,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--sudo-rs", metavar="VERSION", default=DEFAULT_VERSION,
                     choices=list(VERSIONS) + list(VERSION_NAMES),
                     help="sudo-rs version to model: 0.2.13 (Ubuntu 26.04, default), "
-                         "0.2.14 (Ubuntu 26.10), 0.2.15, main; or 26.04 / 26.10")
+                         "0.2.14 (Ubuntu 26.10), 0.2.15, 0.2.16; or 26.04 / 26.10 / latest")
     ap.add_argument("--hostname", help="this machine's gethostname() value, to check host matching")
     ap.add_argument("--visudo-errors", metavar="FILE",
                     help="output of sudo-rs's `visudo -c` (use the real parser's verdicts)")

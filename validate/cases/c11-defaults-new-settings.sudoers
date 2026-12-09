@@ -1,0 +1,2 @@
+Defaults runcwd=/srv
+Defaults !log_allowed

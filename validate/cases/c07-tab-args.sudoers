@@ -1,0 +1,1 @@
+deploy ALL = (root) /usr/bin/systemctl	restart myapp

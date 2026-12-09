@@ -1,0 +1,2 @@
+User_Alias CONTRACTORS = +contractors, eve
+ALL, !CONTRACTORS ALL = (root) /usr/bin/journalctl

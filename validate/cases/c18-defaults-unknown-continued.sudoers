@@ -1,0 +1,2 @@
+Defaults use_pty, logfile=/var/log/sudo.log, \
+    noexec

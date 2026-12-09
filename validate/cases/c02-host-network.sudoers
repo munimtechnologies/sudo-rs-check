@@ -1,0 +1,2 @@
+Host_Alias PROD = db1, 10.20.0.0/16
+alice ALL, !PROD = (root) ALL

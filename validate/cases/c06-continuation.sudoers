@@ -1,0 +1,2 @@
+testuser ALL=(ALL) NOPASSWD: /bin/echo \
+   hello world

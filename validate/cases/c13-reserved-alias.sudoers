@@ -1,0 +1,2 @@
+Cmnd_Alias CWD = /usr/bin/ls
+alice ALL = CWD
