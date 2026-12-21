@@ -1,0 +1,16 @@
+   Compiling sudo-rs v0.2.16 (/opt/sudo-rs-src)
+error[E0599]: no associated function or constant named `fake` found for struct `tokens::Hostname` in the current scope
+   --> src/sudoers/test/mod.rs:963:24
+    |
+963 |             &Hostname::fake("host"),
+    |                        ^^^^ associated function or constant not found in `tokens::Hostname`
+    |
+   ::: src/sudoers/tokens.rs:74:1
+    |
+ 74 | pub struct Hostname(pub String);
+    | ------------------- associated function or constant `fake` not found for this struct
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `sudo-rs` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+exit=101

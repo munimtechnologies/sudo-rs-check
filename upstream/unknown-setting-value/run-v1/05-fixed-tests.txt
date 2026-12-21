@@ -1,0 +1,69 @@
+   Compiling sudo-rs v0.2.16 (/opt/sudo-rs-src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.27s
+     Running unittests src/lib.rs (target/debug/build/sudo-rs/e5b6644ae012adfa/out/sudo_rs-e5b6644ae012adfa)
+
+running 42 tests
+test sudoers::basic_parser::test::comment_test ... ok
+test sudoers::basic_parser::test::comment_test_fail - should panic ... ok
+test sudoers::basic_parser::test::lines_test ... ok
+test sudoers::basic_parser::test::whitespace_test ... ok
+test sudoers::char_stream::test::test_iter ... ok
+test sudoers::policy::test::authority_xlat_test ... ok
+test sudoers::policy::test::chdir_test ... ok
+test sudoers::test::at_sign_ambiguity ... ok
+test sudoers::test::ambiguous_spec ... ok
+test sudoers::test::default_bool_test ... ok
+test sudoers::test::default_multi_test ... ok
+test sudoers::test::default_set_test ... ok
+test sudoers::test::defaults_regression ... ok
+test sudoers::test::defaults_hostname_shenanigans ... ok
+test sudoers::test::directive_test ... ok
+test sudoers::test::fuzz_topo_sort7 ... ok
+test sudoers::test::gh1295_escaped_equal_argument_ok ... ok
+test sudoers::test::gh1466_hostname_cannot_be_ip ... ok
+test sudoers::test::gh674_at_include_quoted_backslash ... ok
+test sudoers::test::gh676_percent_h_escape_unsupported ... ok
+test sudoers::test::hashsign_error ... ok
+test sudoers::test::default_specific_test ... ok
+test sudoers::test::hashsign_test ... ok
+test sudoers::test::include_regression ... ok
+test sudoers::test::inclusive_username ... ok
+test sudoers::test::invalid_username ... ok
+test sudoers::test::invalid_directive ... ok
+test sudoers::test::list_does_not_take_args ... ok
+test sudoers::test::nullbyte_regression ... ok
+test sudoers::test::reserved_alias_names_are_rejected_for_alias_definitions ... ok
+test sudoers::test::regression_check_recursion ... ok
+test sudoers::test::specific_defaults ... ok
+test sudoers::test::sudoedit_recognized ... ok
+test sudoers::test::test_topo_fail0 - should panic ... ok
+test sudoers::test::test_topo_fail1 - should panic ... ok
+test sudoers::test::test_topo_fail2 - should panic ... ok
+test sudoers::test::test_topo_fail5 - should panic ... ok
+test sudoers::test::test_topo_positive ... ok
+test sudoers::test::user_id_regression ... ok
+test sudoers::test::useralias_underscore_regression ... ok
+test sudoers::test::wildcard_in_argument ... ok
+test sudoers::test::permission_test ... ok
+
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.01s
+
+     Running unittests src/bin/su.rs (target/debug/build/sudo-rs/908313928fc54a10/out/su-908313928fc54a10)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/sudo.rs (target/debug/build/sudo-rs/7febe5545eb9452b/out/sudo-7febe5545eb9452b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/visudo.rs (target/debug/build/sudo-rs/625378ed7f51e3bb/out/visudo-625378ed7f51e3bb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit=0

@@ -1,0 +1,22 @@
+diff --git a/src/sudoers/ast.rs b/src/sudoers/ast.rs
+index 6950a5c..6152f7e 100644
+--- a/src/sudoers/ast.rs
++++ b/src/sudoers/ast.rs
+@@ -842,6 +842,17 @@ impl Parse for SettingsModifier {
+         } else {
+             let DefaultName(name) = try_nonterminal(stream)?;
+             let Some(cfg) = defaults::set(&name) else {
++                // Also read past the value of an unknown setting, so that the settings after
++                // it on the same line still apply (follow-up to #1711).
++                let has_value = if is_syntax('+', stream)? || is_syntax('-', stream)? {
++                    expect_syntax('=', stream)?;
++                    true
++                } else {
++                    is_syntax('=', stream)?
++                };
++                if has_value {
++                    let _ = text_item(stream)?;
++                }
+                 return unknown(id_pos, stream, name);
+             };
+

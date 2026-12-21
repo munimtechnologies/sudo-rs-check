@@ -1,0 +1,3 @@
+   Compiling sudo-rs v0.2.16 (/opt/sudo-rs-src)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s
+exit=0

@@ -1,0 +1,1 @@
+Defaults:%contractors logfile=/var/log/c.log, timestamp_timeout=0

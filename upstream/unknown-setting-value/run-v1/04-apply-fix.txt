@@ -1,0 +1,2 @@
+fix: applied to /opt/sudo-rs-src/src/sudoers/ast.rs
+exit=0
