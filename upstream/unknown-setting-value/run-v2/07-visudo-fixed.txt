@@ -1,0 +1,30 @@
+### p1-unknown-value-quoted.sudoers
+/work/cases/p1-unknown-value-quoted.sudoers:1:19: syntax error: unknown setting: 'logfile'
+Defaults use_pty, logfile="/var/log/sudo.log", noexec
+                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+visudo: invalid sudoers file
+exit=1
+### p2-unknown-value-plain.sudoers
+/work/cases/p2-unknown-value-plain.sudoers:1:23: syntax error: unknown setting: 'logfile'
+Defaults:%contractors logfile=/var/log/c.log, timestamp_timeout=0
+                      ^~~~~~~~~~~~~~~~~~~~~~
+visudo: invalid sudoers file
+exit=1
+### p3-unknown-list-op.sudoers
+/work/cases/p3-unknown-list-op.sudoers:1:30: syntax error: unknown setting: 'mystery'
+Defaults env_keep += "LANG", mystery += "FOO BAR", secure_path=/usr/bin
+                             ^~~~~~~~~~~~~~~~~~~~
+visudo: invalid sudoers file
+exit=1
+### p4-control-unknown-no-value.sudoers
+/work/cases/p4-control-unknown-no-value.sudoers:1:19: syntax error: unknown setting: 'requiretty'
+Defaults use_pty, requiretty, noexec
+                  ^~~~~~~~~~
+visudo: invalid sudoers file
+exit=1
+### p5-control-known-bad-value.sudoers
+/work/cases/p5-control-known-bad-value.sudoers:1:23: syntax error: 'abc' is not a valid value for passwd_tries
+Defaults passwd_tries=abc, noexec
+                      ^~~
+visudo: invalid sudoers file
+exit=1

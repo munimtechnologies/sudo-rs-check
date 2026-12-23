@@ -1,0 +1,213 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
+     Running unittests src/lib.rs (target/debug/build/sudo-rs/e5b6644ae012adfa/out/sudo_rs-e5b6644ae012adfa)
+
+running 181 tests
+test common::command::test::qualified_paths ... ok
+test common::bin_serde::tests::different_types ... ok
+test common::bin_serde::tests::single_type ... ok
+test common::command::test::test_build_command_and_args ... ok
+test common::command::test::test_escaped ... ok
+test common::resolve::tests::test_name_or_id ... ok
+test common::resolve::test::canonicalization ... ok
+test common::string::tests::cstr_conversion ... ok
+test common::resolve::tests::test_resolve_path ... ok
+test common::string::tests::null_byte_is_utf8_encoded_as_a_single_byte ... ok
+test common::string::tests::rejects_string_that_contains_interior_null ... ok
+test common::string::tests::sanity_check ... ok
+test cutils::test::miri_test_os_str_to_ptr ... ok
+test cutils::test::miri_test_str_to_ptr ... ok
+test cutils::test::test_dynamic_fill ... ok
+test common::resolve::tests::test_resolve_target_user_and_group ... ok
+test cutils::test::test_tty ... ok
+test defaults::test::check ... ok
+test exec::use_pty::pipe::ring_buffer::tests::buffer_is_fifo ... ok
+test exec::use_pty::pipe::ring_buffer::tests::empty_buffer_is_empty ... ok
+test exec::use_pty::pipe::ring_buffer::tests::full_buffer_is_full ... ok
+test exec::use_pty::pipe::ring_buffer::tests::insert_into_empty_buffer_with_offset ... ok
+test exec::use_pty::pipe::ring_buffer::tests::insert_into_non_empty_non_wrapping_buffer ... ok
+test common::context::tests::test_build_run_context ... ok
+test log::simple_logger::tests::test_write_and_flush ... ok
+test exec::use_pty::pipe::ring_buffer::tests::insert_into_non_empty_wrapping_buffer ... ok
+test gettext::test::var_subst ... ok
+test log::syslog::tests::can_handle_multiple_writes ... ok
+test log::syslog::tests::can_truncate_syslog ... ok
+test log::syslog::tests::can_write_to_syslog ... ok
+test log::syslog::tests::can_truncate_syslog_with_no_spaces ... ok
+test log::tests::can_construct_logger ... ok
+test log::syslog::tests::will_not_break_utf8 ... ok
+test pam::error::test::isomorphy ... ok
+test pam::converse::test::miri_pam_gpt ... ok
+test pam::rpassword::test::empty_prompt_does_not_write_to_sink ... ok
+test pam::rpassword::test::displayed_prompt_ends_with_newline ... ok
+test pam::rpassword::test::miri_test_read ... ok
+test pam::rpassword::test::miri_test_write ... ok
+test pam::securemem::test::miri_test_leaky_cstring ... ok
+test pam::securemem::test::miri_test_wipe ... ok
+test su::cli::tests::flag_after_positional_argument ... ok
+test su::cli::tests::flags_after_dash ... ok
+test su::cli::tests::it_parses_an_user ... ok
+test su::cli::tests::it_parses_arguments ... ok
+test su::cli::tests::it_parses_combined_options ... ok
+test su::cli::tests::it_parses_combined_options_and_arguments ... ok
+test su::cli::tests::it_parses_command ... ok
+test su::cli::tests::it_parses_group ... ok
+test su::cli::tests::it_parses_help ... ok
+test su::cli::tests::it_parses_login ... ok
+test su::cli::tests::it_parses_multiple_supplementary_groups ... ok
+test su::cli::tests::it_parses_pty ... ok
+test su::cli::tests::it_parses_shell ... ok
+test su::cli::tests::it_parses_shell_default ... ok
+test su::cli::tests::it_parses_supplementary_group ... ok
+test su::cli::tests::it_parses_version ... ok
+test su::cli::tests::it_parses_whitelist ... ok
+test su::cli::tests::it_parses_whitelist_environment ... ok
+test su::cli::tests::long_flag_equal_whitespace ... ok
+test su::cli::tests::only_positional_args_after_dashdash ... ok
+test su::cli::tests::repeated_boolean_flag ... ok
+test su::cli::tests::short_flag_whitespace ... ok
+test pam::rpassword::test::miri_test_longpwd ... ok
+test su::cli::tests::short_flag_whitespace_positional_argument ... ok
+test sudo::cli::tests::conflicting_arguments ... ok
+test sudo::cli::tests::directory ... ok
+test sudo::cli::tests::edit ... ok
+test sudo::cli::tests::env_variable ... ok
+test sudo::cli::tests::first_trailing_env_var_is_not_an_external_arg ... ok
+test sudo::cli::tests::group ... ok
+test sudo::cli::tests::help ... ok
+test sudo::cli::tests::invalid_option ... ok
+test su::context::tests::su_to_root ... ok
+test su::context::tests::group_as_non_root ... FAILED
+test sudo::cli::tests::invalid_option_with_argument ... ok
+test sudo::cli::tests::list ... ok
+test sudo::cli::tests::login ... ok
+test sudo::cli::tests::mix_env_variables_with_trailing_args_divided_by_hyphens ... ok
+test sudo::cli::tests::mix_env_variables_with_trailing_args_divided_by_known_flag ... ok
+test sudo::cli::tests::no_argument_provided ... ok
+test sudo::cli::tests::non_interactive ... ok
+test sudo::cli::tests::other_user ... ok
+test sudo::cli::tests::preserve_env_boolean_and_list ... ok
+test sudo::cli::tests::preserve_env_repeated ... ok
+test sudo::cli::tests::preserve_env_with_several_vars ... ok
+test sudo::cli::tests::preserve_env_with_var ... ok
+test sudo::cli::tests::run_login ... ok
+test sudo::cli::tests::run_no_command ... ok
+test sudo::cli::tests::run_reset_timestamp_command ... ok
+test sudo::cli::tests::run_reset_timestamp_login ... ok
+test sudo::cli::tests::run_reset_timestamp_shell ... ok
+test sudo::cli::tests::run_shell ... ok
+test sudo::cli::tests::several_env_variables ... ok
+test sudo::cli::tests::shell ... ok
+test sudo::cli::tests::short_preserve_env_with_var_fails ... ok
+test sudo::cli::tests::shorthand_with_argument ... ok
+test sudo::cli::tests::shorthand_with_direct_argument ... ok
+test sudo::cli::tests::shorthand_without_argument ... ok
+test sudo::cli::tests::single_env_var_declaration ... ok
+test sudo::cli::tests::stdin ... ok
+test sudo::cli::tests::trailing_args_followed_by_known_flag ... ok
+test sudo::cli::tests::trailing_args_hyphens_known_flag ... ok
+test sudo::cli::tests::trailing_env_vars_are_external_args ... ok
+test sudo::cli::tests::validate ... ok
+test sudo::cli::tests::version ... ok
+test sudo::env::environment::tests::test_filtering ... ok
+test sudo::env::environment::tests::test_tzinfo ... ok
+test sudo::env::wildcard_match::tests::test_wildcard_match ... ok
+test sudoers::basic_parser::test::comment_test ... ok
+test sudoers::basic_parser::test::comment_test_fail - should panic ... ok
+test sudoers::basic_parser::test::lines_test ... ok
+test sudoers::basic_parser::test::whitespace_test ... ok
+test sudoers::char_stream::test::test_iter ... ok
+test sudo::env::tests::test_environment_variable_filtering ... ok
+test sudoers::policy::test::authority_xlat_test ... ok
+test sudoers::policy::test::chdir_test ... ok
+test sudoers::test::ambiguous_spec ... ok
+test sudoers::test::at_sign_ambiguity ... ok
+test sudoers::test::default_bool_test ... ok
+test sudoers::test::default_multi_test ... ok
+test sudoers::test::default_set_test ... ok
+test sudoers::test::defaults_regression ... ok
+test sudoers::test::defaults_hostname_shenanigans ... ok
+test sudoers::test::directive_test ... ok
+test sudoers::test::fuzz_topo_sort7 ... ok
+test sudoers::test::gh1295_escaped_equal_argument_ok ... ok
+test sudoers::test::gh1466_hostname_cannot_be_ip ... ok
+test sudoers::test::gh674_at_include_quoted_backslash ... ok
+test sudoers::test::hashsign_error ... ok
+test sudoers::test::gh676_percent_h_escape_unsupported ... ok
+test sudoers::test::default_specific_test ... ok
+test sudoers::test::hashsign_test ... ok
+test sudoers::test::include_regression ... ok
+test sudoers::test::inclusive_username ... ok
+test sudoers::test::invalid_directive ... ok
+test sudoers::test::invalid_username ... ok
+test sudoers::test::list_does_not_take_args ... ok
+test sudoers::test::nullbyte_regression ... ok
+test sudoers::test::regression_check_recursion ... ok
+test sudoers::test::reserved_alias_names_are_rejected_for_alias_definitions ... ok
+test sudoers::test::sudoedit_recognized ... ok
+test sudoers::test::test_topo_fail0 - should panic ... ok
+test sudoers::test::specific_defaults ... ok
+test sudoers::test::test_topo_fail1 - should panic ... ok
+test sudoers::test::test_topo_fail2 - should panic ... ok
+test sudoers::test::test_topo_fail5 - should panic ... ok
+test sudoers::test::test_topo_positive ... ok
+test sudoers::test::user_id_regression ... ok
+test sudoers::test::useralias_underscore_regression ... ok
+test sudoers::test::wildcard_in_argument ... ok
+test system::audit::test::test_secure_open_cookie_file ... FAILED
+test system::audit::test::secure_open_is_predictable ... FAILED
+test system::file::lock::tests::test_locking_of_tmp_file ... ok
+test system::audit::test::test_traverse_secure_open_negative ... ok
+test system::interface::test::test_unix_group ... ok
+test system::interface::test::test_unix_user ... ok
+test system::audit::test::test_traverse_secure_open_positive ... ok
+test system::term::tests::open_pty ... ok
+test system::tests::get_process_tty_device ... ok
+test system::term::tests::tcsetpgrp_and_tcgetpgrp_are_consistent ... ok
+test system::tests::kill_test ... ok
+test system::tests::killpg_test ... ok
+test system::tests::miri_test_group_impl ... ok
+test system::tests::pgid_test ... ok
+test system::tests::mark_fds_as_cloexec ... ok
+test system::tests::proc_stat_test ... ok
+test system::tests::test_group_lookup_fails_gracefully ... ok
+test system::tests::test_get_user_and_group_by_id ... ok
+test system::time::tests::get_process_start_time ... ok
+test system::time::tests::test_new_system_time ... ok
+test system::time::tests::test_time_ops ... ok
+test system::timestamp::tests::can_encode_and_decode ... ok
+test system::timestamp::tests::session_record_file_header_checks ... ok
+test system::timestamp::tests::timestamp_record_written_between_works ... ok
+test system::timestamp::tests::timestamp_record_matches_works ... ok
+test system::timestamp::tests::can_create_and_update_valid_file ... ok
+test system::wait::tests::signals ... ok
+test sudoers::test::permission_test ... ok
+test system::wait::tests::exit_status ... ok
+test system::wait::tests::no_hang ... ok
+
+failures:
+
+---- su::context::tests::group_as_non_root stdout ----
+
+thread 'su::context::tests::group_as_non_root' (844) panicked at src/su/context.rs:251:9:
+assertion failed: result.is_err()
+
+---- system::audit::test::test_secure_open_cookie_file stdout ----
+
+thread 'system::audit::test::test_secure_open_cookie_file' (932) panicked at src/system/audit.rs:504:9:
+assertion failed: secure_open_cookie_file("/etc/hosts").is_err()
+
+---- system::audit::test::secure_open_is_predictable stdout ----
+
+thread 'system::audit::test::secure_open_is_predictable' (931) panicked at src/system/audit.rs:498:9:
+assertion failed: std::fs::File::open("/etc/shadow").is_err()
+
+
+failures:
+    su::context::tests::group_as_non_root
+    system::audit::test::secure_open_is_predictable
+    system::audit::test::test_secure_open_cookie_file
+
+test result: FAILED. 178 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+error: test failed, to rerun pass `--lib`
+exit=101

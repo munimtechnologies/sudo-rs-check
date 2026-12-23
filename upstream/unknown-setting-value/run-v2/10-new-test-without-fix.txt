@@ -1,0 +1,23 @@
+   Compiling sudo-rs v0.2.16 (/opt/sudo-rs-src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.13s
+     Running unittests src/lib.rs (target/debug/build/sudo-rs/e5b6644ae012adfa/out/sudo_rs-e5b6644ae012adfa)
+
+running 1 test
+test sudoers::test::unknown_setting_with_value_keeps_rest_of_line ... FAILED
+
+failures:
+
+---- sudoers::test::unknown_setting_with_value_keeps_rest_of_line stdout ----
+
+thread 'sudoers::test::unknown_setting_with_value_keeps_rest_of_line' (2919) panicked at src/sudoers/test/mod.rs:960:74:
+called `Result::unwrap()` on an `Err` value: Fatal(Span { start: (1, 34), end: (1, 34) }, "garbage at end of line")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    sudoers::test::unknown_setting_with_value_keeps_rest_of_line
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 181 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`
+exit=101

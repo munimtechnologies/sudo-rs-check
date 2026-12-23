@@ -1,0 +1,12 @@
+01-baseline-tests exit=0
+01b-baseline-lib-tests exit=101
+02-baseline-build exit=0
+03-visudo-baseline done
+04-apply-fix exit=0
+05-fixed-tests exit=0
+05b-fixed-lib-tests exit=101
+06-fixed-build exit=0
+07-visudo-fixed done
+08-add-test exit=0
+09-new-test-with-fix exit=0
+10-new-test-without-fix exit=101

@@ -1,0 +1,2 @@
+2213dbc7fbf370de0032a1c7107ace62d44c453b 2026-12-07 run update-version.sh
+rustc 1.100.1 (20ddd0171 2026-11-25)

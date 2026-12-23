@@ -1,0 +1,2 @@
+test: appended to /opt/sudo-rs-src/src/sudoers/test/mod.rs
+exit=0

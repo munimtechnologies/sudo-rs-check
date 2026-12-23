@@ -1,0 +1,53 @@
+diff --git a/src/sudoers/ast.rs b/src/sudoers/ast.rs
+index 6950a5c..6152f7e 100644
+--- a/src/sudoers/ast.rs
++++ b/src/sudoers/ast.rs
+@@ -842,6 +842,17 @@ impl Parse for SettingsModifier {
+         } else {
+             let DefaultName(name) = try_nonterminal(stream)?;
+             let Some(cfg) = defaults::set(&name) else {
++                // Also read past the value of an unknown setting, so that the settings after
++                // it on the same line still apply (follow-up to #1711).
++                let has_value = if is_syntax('+', stream)? || is_syntax('-', stream)? {
++                    expect_syntax('=', stream)?;
++                    true
++                } else {
++                    is_syntax('=', stream)?
++                };
++                if has_value {
++                    let _ = text_item(stream)?;
++                }
+                 return unknown(id_pos, stream, name);
+             };
+ 
+diff --git a/src/sudoers/test/mod.rs b/src/sudoers/test/mod.rs
+index fe0be0b..6071984 100644
+--- a/src/sudoers/test/mod.rs
++++ b/src/sudoers/test/mod.rs
+@@ -945,3 +945,26 @@ fn fuzz_topo_sort(siz: usize) {
+ fn fuzz_topo_sort7() {
+     fuzz_topo_sort(7)
+ }
++
++// Follow-up to #1711: an unknown setting written with a value must not end the Defaults line.
++// Proposed by MV2 (Munim, Inc.); made with AI agents.
++#[test]
++fn unknown_setting_with_value_keeps_rest_of_line() {
++    for line in [
++        "Defaults !env_editor, unsupported=/var/log/x, secure_path=/etc",
++        "Defaults !env_editor, unsupported=\"/var/log/sudo.log\", secure_path=/etc",
++        "Defaults !env_editor, unsupported = 5, secure_path=/etc",
++        "Defaults !env_editor, unsupported+=FOO, secure_path=/etc",
++        "Defaults !env_editor, unsupported -= \"FOO BAR\", secure_path=/etc",
++    ] {
++        let (mut sudoers, errs) = analyze(Path::new("/etc/fakesudoers"), sudoer![line]);
++        assert_eq!(errs.len(), 1, "{line}");
++        sudoers.specify_host_user_runas(
++            &system::Hostname::fake("host"),
++            &Named("user"),
++            Some(&Named("root")),
++        );
++        assert!(!sudoers.settings.env_editor(), "{line}");
++        assert_eq!(sudoers.settings.secure_path(), Some("/etc"), "{line}");
++    }
++}
