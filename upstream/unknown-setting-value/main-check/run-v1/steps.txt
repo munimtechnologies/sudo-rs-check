@@ -1,0 +1,7 @@
+01-main-sudoers-tests exit=0
+01b-main-lib-tests exit=101
+02-main-build exit=0
+03-visudo-main done
+04-diff-vs-0.2.16 exit=0 (0 = identical to 0.2.16)
+05a-add-test-only exit=0
+05-new-test-without-fix exit=101

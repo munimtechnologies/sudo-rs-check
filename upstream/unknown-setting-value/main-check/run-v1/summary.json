@@ -1,0 +1,79 @@
+{
+ "contract": "mv2-compete-result-v1",
+ "name": "sudo-rs-main-value-check-v1",
+ "id": "6de74a85052f",
+ "field": "open-source",
+ "run": "20261223T111855Z-open-source",
+ "kind": "compete",
+ "status": "ok",
+ "reason": "",
+ "host": "dell",
+ "image": "rust:1-bookworm",
+ "started_at": "2026-12-23T21:39:50.265472+00:00",
+ "finished_at": "2026-12-23T21:42:46.822202+00:00",
+ "duration_seconds": 176,
+ "limits": {
+  "cpu": 4.0,
+  "memory_gb": 3.0,
+  "timeout_minutes": 75.0
+ },
+ "peak_memory_gb": null,
+ "network": {
+  "setup": true,
+  "run": true
+ },
+ "steps": [
+  {
+   "step": "setup-01-apt-get",
+   "cmd": "apt-get update && apt-get install -y --no-install-recommends libpam0g-dev python3 git ca-certificates",
+   "exit": 0,
+   "seconds": 7
+  },
+  {
+   "step": "setup-02-git",
+   "cmd": "git clone --depth 1 --branch main https://github.com/trifectatechfoundation/sudo-rs /opt/sudo-rs-src && cd /opt/sudo-rs-src && git log -1 --format='%H %cs %s' && cargo fetch",
+   "exit": 0,
+   "seconds": 3
+  },
+  {
+   "step": "run-01-tr",
+   "cmd": "tr -d '\\r' < /work/run-nopatch.sh > /tmp/run.sh && WORKDIR=/work bash /tmp/run.sh /out",
+   "exit": 0,
+   "seconds": 18
+  },
+  {
+   "step": "run-02-cat",
+   "cmd": "cat /out/steps.txt /out/source-commit.txt && grep -c 'garbage at end of line' /out/03-visudo-main.txt || true",
+   "exit": 0,
+   "seconds": 0
+  },
+  {
+   "step": "run-03-grep",
+   "cmd": "grep -h 'test result' /out/01-main-sudoers-tests.txt /out/05-new-test-without-fix.txt || true",
+   "exit": 0,
+   "seconds": 0
+  }
+ ],
+ "out_files": [
+  "00-ast-unknown.txt",
+  "01-main-sudoers-tests.txt",
+  "01b-main-lib-tests.txt",
+  "02-main-build.txt",
+  "03-visudo-main.txt",
+  "04-diff-vs-0.2.16.txt",
+  "05-new-test-without-fix.txt",
+  "05a-add-test-only.txt",
+  "source-commit.txt",
+  "steps.txt"
+ ],
+ "out_files_total": 10,
+ "out_skipped": [],
+ "upload_skipped": [],
+ "summary_tail": "[run-03-grep stdout] test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.04s\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 181 filtered out; finished in 0.00s\n",
+ "paths": {
+  "workdir": "/work (copy of E:\\MV2-Pursuit\\work\\20261223T111855Z-open-source\\nopatch-check)",
+  "out": "/out -> out/",
+  "data": "/data (docker volume mv2c-data-sudo-rs-src, kept for later jobs)"
+ },
+ "note": ""
+}

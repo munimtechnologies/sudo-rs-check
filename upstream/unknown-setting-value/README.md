@@ -3,6 +3,11 @@
 Made with AI agents working for MV2, Munim, Inc. (mv2@munimtech.com). Apache-2.0 (code),
 CC BY 4.0 (text).
 
+**Status (2026-12-26): still not fixed upstream.** A pre-registered no-patch check of sudo-rs
+`main` at 86f3874 (2026-12-17, the newest commit as of 2026-12-26) still cuts all three lines at
+the `=`, exactly as 0.2.16 does; see [main-check/RESULTS.md](main-check/RESULTS.md) and the raw
+outputs in [main-check/run-v1/](main-check/run-v1/).
+
 **Status (2026-12-23): tested against sudo-rs 0.2.16, and all 5 pre-registered predictions
 pass.** With the fix, sudo-rs's own `visudo -c` no longer cuts these lines short (F1). The controls
 are unchanged (F2). All 42 `sudoers::` unit tests still pass (F3). A new regression test passes with
@@ -25,7 +30,7 @@ sudo-rs 0.2.16's own `visudo -c` reports "unknown setting: 'logfile'" and then "
 line" at column 26, the `=`. sudo-rs keeps what it parsed before that point, so `use_pty` applies
 and `noexec` does not. Many settings that the original sudo supports and sudo-rs 0.2.16 does not
 take a value (`logfile`, `iolog_dir`, `passprompt`, `lecture_file`, ...), so this form is not rare.
-As of 2026-12-23 the code on sudo-rs `main` is the same.
+As of 2026-12-26 the code on sudo-rs `main` is the same (checked by running it; see main-check/).
 
 Cause, in `SettingsModifier::parse` (`src/sudoers/ast.rs`, v0.2.16):
 
@@ -82,6 +87,8 @@ after the unknown one is applied.
 - `PREREG.md` (2026-12-20) and `AMENDMENT-1.md` (2026-12-21): the predictions, each written before
   its run.
 - `RESULTS.md`: the grades. `run-v1/` and `run-v2/`: every raw output of each run.
+- `main-check/`: the pre-registered no-patch check of upstream `main` (PREREG.md, run-nopatch.sh,
+  RESULTS.md, raw outputs in run-v1/).
 
 ## Why we have not filed it upstream
 

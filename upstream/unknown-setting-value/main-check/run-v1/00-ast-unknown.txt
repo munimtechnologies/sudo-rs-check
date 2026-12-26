@@ -1,0 +1,6 @@
+843-            let DefaultName(name) = try_nonterminal(stream)?;
+844-            let Some(cfg) = defaults::set(&name) else {
+845:                return unknown(id_pos, stream, name);
+846-            };
+847-
+exit=0

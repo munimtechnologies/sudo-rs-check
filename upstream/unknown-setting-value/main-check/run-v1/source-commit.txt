@@ -1,0 +1,2 @@
+86f38748ccf4cb3097d5b95fc0c54b0f9948126f 2026-12-17 Add e2e tests for parse errors in included files (#1779)
+rustc 1.100.1 (20ddd0171 2026-11-25)
